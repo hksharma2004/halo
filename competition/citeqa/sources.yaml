@@ -1,0 +1,75 @@
+# Document sources for the cited document-QA dataset. Every source is permissively licensed or public
+# domain; the license string is copied onto every document and every training row built from it.
+#
+# discover: sitemap  -> URLs come from the site's sitemap.xml, filtered by `include` (regex)
+#           map      -> URLs come from Firecrawl /map on `seed`, filtered by `include` (regex)
+# take: how many documents to keep from this source after filtering (seeded sample).
+
+seed: 1234
+fresh_pool: 30          # never-used documents held back for the judges' fresh-items test
+split: {train: 0.70, eval: 0.15, test: 0.15}
+
+sources:
+  - name: kubernetes
+    license: CC-BY-4.0
+    license_url: https://github.com/kubernetes/website/blob/main/LICENSE
+    discover: sitemap
+    seed: https://kubernetes.io/en/sitemap.xml
+    include: '^https://kubernetes\.io/docs/(concepts|tasks)/[^#?]+/$'
+    take: 60
+
+  - name: postgresql
+    license: PostgreSQL
+    license_url: https://www.postgresql.org/about/licence/
+    discover: sitemap
+    seed: https://www.postgresql.org/sitemap.xml
+    include: '^https://www\.postgresql\.org/docs/current/[a-z0-9-]+\.html$'
+    take: 50
+
+  - name: django
+    license: BSD-3-Clause
+    license_url: https://github.com/django/django/blob/main/LICENSE
+    discover: sitemap
+    seed: https://docs.djangoproject.com/sitemap-en.xml
+    include: '^https://docs\.djangoproject\.com/en/5\.2/(topics|howto|ref)/[^#?]+/$'
+    take: 35
+
+  - name: python-docs
+    license: PSF-2.0
+    license_url: https://docs.python.org/3/license.html
+    discover: map
+    seed: https://docs.python.org/3/library/
+    include: '^https://docs\.python\.org/3/library/[a-z0-9_.]+\.html$'
+    take: 40
+
+  - name: rust-book
+    license: MIT OR Apache-2.0
+    license_url: https://github.com/rust-lang/book/blob/main/LICENSE-MIT
+    discover: map
+    seed: https://doc.rust-lang.org/book/
+    include: '^https://doc\.rust-lang\.org/book/ch\d\d-\d\d-[a-z0-9-]+\.html$'
+    take: 25
+
+  - name: ftc-consumer
+    license: Public-Domain-US-Gov
+    license_url: https://www.ftc.gov/site-information/privacy-policy
+    discover: map
+    seed: https://consumer.ftc.gov/articles
+    include: '^https://consumer\.ftc\.gov/articles/[a-z0-9-]+$'
+    take: 50
+
+  - name: osha
+    license: Public-Domain-US-Gov
+    license_url: https://www.osha.gov/
+    discover: map
+    seed: https://www.osha.gov/
+    include: '^https://www\.osha\.gov/[a-z0-9-]+(/[a-z0-9-]+)?$'
+    take: 35
+
+  - name: cdc
+    license: Public-Domain-US-Gov
+    license_url: https://www.cdc.gov/other/agencymaterials.html
+    discover: map
+    seed: https://www.cdc.gov/
+    include: '^https://www\.cdc\.gov/[a-z0-9-]+/(about|signs-symptoms|prevention|causes|treatment|risk-factors)/index\.html$'
+    take: 35

@@ -1,0 +1,6 @@
+# The repo's ruff settings, plus the exceptions it grants scripts/ and tests/: these files are CLIs and tests.
+extend = "../../pyproject.toml"
+
+[lint.per-file-ignores]
+"*.py" = ["T20"]
+"tests/**" = ["E402", "T20", "S101"]

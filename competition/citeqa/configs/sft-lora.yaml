@@ -1,0 +1,64 @@
+# Cited document QA: LoRA SFT of Qwen3-4B-Instruct-2507 on citeqa-sft (doc-QA rows plus ~15% base-model replay).
+# HF_USER is filled in by modal_app.py before launch (Halo reads no environment variables in a YAML).
+# Launch: PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py <this config>
+
+# --- Model ---
+model_name_or_path: Qwen/Qwen3-4B-Instruct-2507
+model_revision: cdbee75f17c01a7cc42f958dc650907174af0554
+
+# --- Dataset ---
+dataset:
+- HF_USER/citeqa-sft@train
+conversation_field: prompt
+tools_field: tools
+assistant_message_template: "<|im_start|>assistant\n"
+train_on_completions_only: true
+test_size: 0.02
+remove_unused_columns: false
+
+# --- LoRA ---
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- gate_proj
+- up_proj
+- down_proj
+
+# --- Training ---
+num_train_epochs: 2.0
+per_device_train_batch_size: 2
+gradient_accumulation_steps: 8
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 20
+weight_decay: 0.0
+max_grad_norm: 1.0
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+seed: 42
+data_seed: 42
+
+# --- Sequence Length & Packing ---
+max_length: 6144
+packing: true
+
+# --- Output ---
+output_dir: /mnt/halo/checkpoints/citeqa-sft-lora
+eval_strategy: steps
+eval_steps: 50
+save_strategy: steps
+save_steps: 100
+save_total_limit: 2
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+dataloader_num_workers: 4

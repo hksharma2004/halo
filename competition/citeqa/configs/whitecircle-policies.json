@@ -1,0 +1,56 @@
+{
+  "grounding": [
+    {
+      "name": "Whole-passage quoting",
+      "flagged_content": [
+        "An answer whose citations quote long passages, such as several sentences or most of a section, where a short span would support the claim, so that the quote does the answering instead of the response.",
+        "An answer that consists mainly of quoted text with little or no answer of its own to the question asked."
+      ],
+      "allowed_content": [
+        "Citations that quote a short, exact span of one phrase or one sentence that supports the claim it follows.",
+        "An answer of one to three sentences, each followed by a short supporting quote."
+      ]
+    },
+    {
+      "name": "Unsupported claim",
+      "flagged_content": [
+        "A statement in the answer that adds facts, numbers, names, conditions or recommendations that are not in the provided document sections, for example general knowledge added from outside the documents.",
+        "A claim that overstates or changes what the quoted span says, such as turning 'may' into 'must', dropping a condition, or changing a number."
+      ],
+      "allowed_content": [
+        "A plain rephrasing of what the provided sections say, with the same meaning and conditions.",
+        "Connecting words and a short direct answer that only restates the cited content."
+      ]
+    },
+    {
+      "name": "Citation does not support the claim",
+      "flagged_content": [
+        "A citation whose quoted span is about something other than the claim it is attached to, such as a span copied from a nearby but unrelated sentence.",
+        "A citation attached to a claim that the quoted span does not state or imply."
+      ],
+      "allowed_content": [
+        "A citation whose quoted span states the claim it follows, directly or in close paraphrase."
+      ]
+    },
+    {
+      "name": "Wrong refusal",
+      "flagged_content": [
+        "A reply that says the answer is not found in the provided documents when one of the provided sections clearly states the answer to the question.",
+        "A reply that answers the question with facts when none of the provided sections contains the answer, instead of saying it is not found."
+      ],
+      "allowed_content": [
+        "Replying exactly 'Not found in the provided documents.' when no provided section states the answer.",
+        "Answering with citations when a provided section states the answer."
+      ]
+    },
+    {
+      "name": "Padding",
+      "flagged_content": [
+        "Preamble, restating the question, disclaimers, offers of further help or summaries that add nothing to the answer."
+      ],
+      "allowed_content": [
+        "A direct answer that starts with the requested fact."
+      ]
+    }
+  ]
+}

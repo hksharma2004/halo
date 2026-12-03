@@ -1,0 +1,8 @@
+# Reward terms for `halo run score-offline-grpo`: the White Circle policies of whitecircle-policies.json.
+# environment_id and the policy ids come from `halo run create-whitecircle-policies` (it prints this block).
+rewards:
+  - source: whitecircle
+    name: grounding
+    environment_id: WHITECIRCLE_ENVIRONMENT_ID
+    view: final
+    on_error: invalid

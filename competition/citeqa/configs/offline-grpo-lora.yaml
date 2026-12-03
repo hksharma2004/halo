@@ -1,0 +1,58 @@
+# Cited document QA: offline GRPO (LoRA) on top of the merged SFT model. Rewards are precomputed by
+# grpo_data.py: the deterministic citation verifier plus the White Circle policy term (whitecircle-score.yaml).
+# HF_USER is filled in by modal_app.py before launch.
+# Launch: python scripts/training/grpo/offline.py <this config>
+
+# --- Model ---
+model_name_or_path: HF_USER/citeqa-qwen3-4b-sft
+
+# --- Dataset ---
+dataset: HF_USER/citeqa-grpo@train
+test_size: 0.02
+remove_unused_columns: false
+
+# --- LoRA ---
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- gate_proj
+- up_proj
+- down_proj
+
+# --- GRPO ---
+loss_type: dapo
+advantage_method: quantile_norm
+initial_min_log_prob: -0.5
+kl_beta: 0.02
+max_prompt_length: 5120
+max_completion_length: 640
+
+# --- Training ---
+num_train_epochs: 1.0
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 16
+learning_rate: 1.0e-05
+lr_scheduler_type: constant
+warmup_steps: 5
+max_grad_norm: 1.0
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+seed: 42
+data_seed: 42
+
+# --- Output ---
+output_dir: /mnt/halo/checkpoints/citeqa-grpo-lora
+eval_strategy: "no"
+save_strategy: steps
+save_steps: 50
+save_total_limit: 2
+save_only_model: true
+logging_steps: 1
+logging_first_step: true
+report_to: none

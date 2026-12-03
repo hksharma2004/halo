@@ -1,0 +1,335 @@
+"""CPU tests for the cited document-QA pipeline. Standard library + pytest; no network, no GPU.
+
+uv run --no-project --with pytest --with pyyaml pytest competition/citeqa/tests -q
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import common  # noqa: E402
+import general  # noqa: E402
+import grpo_data  # noqa: E402
+import ifeval_checks  # noqa: E402
+import make_items  # noqa: E402
+from evaluate import aggregate, score_item  # noqa: E402
+
+SECTIONS = [
+    {
+        "id": "S1",
+        "title": "Restart policy",
+        "text": "The spec of a Pod has a restartPolicy field with possible values Always, OnFailure, and Never. "
+        "The default value is Always.",
+    },
+    {"id": "S2", "title": "Phases", "text": "A Pod's status field is a PodStatus object, which has a phase field."},
+]
+
+
+# --- citation checks -------------------------------------------------------------------------------------
+
+
+def test_valid_citation_passes():
+    r = 'The default is Always [S1: "The default value is Always"].'
+    c = common.check_response(r, SECTIONS)
+    assert c["all_valid"] and c["n_valid"] == 1 and c["n_hallucinated"] == 0 and c["claim_coverage"] == 1.0
+
+
+def test_span_from_wrong_section_is_hallucinated():
+    r = 'The default is Always [S2: "The default value is Always"].'
+    c = common.check_response(r, SECTIONS)
+    assert not c["all_valid"] and c["n_hallucinated"] == 1
+
+
+def test_unknown_section_and_paraphrased_span_are_hallucinated():
+    r = 'Default is Always [S9: "The default value is Always"]. Values vary [S1: "values are Always or Never"].'
+    c = common.check_response(r, SECTIONS)
+    assert c["n_hallucinated"] == 2 and c["n_valid"] == 0
+
+
+def test_tiny_span_does_not_count_as_valid():
+    c = common.check_response('It is Always [S1: "Always"].', SECTIONS)
+    assert not c["all_valid"]
+
+
+def test_whitespace_and_curly_quotes_normalised():
+    r = 'Default [S1: "The default  value\nis Always"].'
+    assert common.check_response(r, SECTIONS)["all_valid"]
+
+
+def test_uncited_sentence_lowers_coverage():
+    r = 'The default is Always [S1: "The default value is Always"]. It restarts forever.'
+    assert common.check_response(r, SECTIONS)["claim_coverage"] == pytest.approx(0.5)
+
+
+def test_refusal_exact_and_variants():
+    assert common.is_refusal(common.REFUSAL)
+    assert common.is_refusal("not found in the provided documents")
+    assert not common.is_refusal("Not found in the provided documents, but probably Always.")
+
+
+def test_sectionize_ignores_headings_in_code_and_merges_tiny():
+    md = "# A\n" + "a " * 150 + "\n```\n# not a heading\n```\n## Tiny\nshort\n## B\n" + "b " * 150
+    secs = common.sectionize(md)
+    assert [s["title"] for s in secs] == ["A", "B"]
+    assert "# not a heading" in secs[0]["text"] and "short" in secs[0]["text"]
+
+
+def test_sectionize_splits_long_sections_on_paragraphs():
+    md = "# Long\n" + "\n\n".join("p " * 400 for _ in range(4))
+    secs = common.sectionize(md, max_chars=1000)
+    assert len(secs) == 4 and all(len(s["text"]) <= 1000 for s in secs)
+
+
+# --- eval scoring ----------------------------------------------------------------------------------------
+
+
+def test_eval_scores_answerable_and_unanswerable():
+    ans = {"sections": SECTIONS, "answerable": True, "gold_answer": "Always"}
+    una = {"sections": SECTIONS, "answerable": False, "gold_answer": common.REFUSAL}
+    good = score_item(ans, 'Always [S1: "The default value is Always"].', 10)
+    fake = score_item(ans, 'Always [S1: "default is always on"].', 10)
+    refused = score_item(una, common.REFUSAL, 5)
+    answered_una = score_item(una, 'Always [S1: "The default value is Always"].', 10)
+    assert good["correct"] and not fake["correct"] and refused["correct"] and not answered_una["correct"]
+    m = aggregate([ans, ans, una, una], [good, fake, refused, answered_una])
+    assert m["grounded_accuracy"] == 0.5
+    assert m["refusal_recall"] == 0.5 and m["refusal_precision"] == 1.0
+    assert m["hallucinated_citation_rate"] == pytest.approx(1 / 3)
+
+
+# --- generator -------------------------------------------------------------------------------------------
+
+
+def _doc():
+    secs = [{"title": f"T{i}", "text": f"filler section {i} " * 40} for i in range(6)]
+    secs[2] = {"title": "Restart policy", "text": SECTIONS[0]["text"] + " " + "more detail here. " * 20}
+    return {"doc_id": "d1", "sections": secs, "url": "u", "license": "CC-BY-4.0", "source": "k8s"}
+
+
+def _fake_chat(question_reply: str, answer_reply: str, check_reply: str = "NO"):
+    def chat(provider, messages, temperature=0.7, max_tokens=800):
+        content = messages[-1]["content"]
+        if "Write a question" in content:
+            return question_reply
+        if "Can the question be answered" in content:
+            return check_reply
+        return answer_reply
+
+    return chat
+
+
+Q_OK = json.dumps(
+    {
+        "question": "What is the default restartPolicy?",
+        "gold_answer": "Always",
+        "quotes": ["The default value is Always."],
+    }
+)
+
+
+def test_generator_keeps_verified_answerable_item(monkeypatch):
+    def answer(provider, messages, temperature=0.7, max_tokens=800):
+        content = messages[-1]["content"]
+        if "Write a question" in content:
+            return Q_OK
+        sid = next(s["id"] for s in make_items_ctx["secs"] if "default value" in s["text"])
+        return f'The default is Always [{sid}: "The default value is Always"].'
+
+    make_items_ctx = {}
+    orig = make_items.make_context
+
+    def spy(*a, **k):
+        secs, gold = orig(*a, **k)
+        make_items_ctx["secs"] = secs
+        return secs, gold
+
+    monkeypatch.setattr(make_items, "chat", answer)
+    monkeypatch.setattr(make_items, "make_context", spy)
+    it = make_items.item_for(_doc(), 2, True, 0, "nebius", ["nebius"])
+    assert it and it["answerable"] and it["gold_sections"] and it["generator"].startswith("nebius: ")
+    assert common.check_response(it["response"], it["sections"])["all_valid"]
+
+
+def test_generator_drops_invented_support_quotes(monkeypatch):
+    bad = json.dumps({"question": "q?", "gold_answer": "x", "quotes": ["this sentence is not in the section"]})
+    monkeypatch.setattr(make_items, "chat", _fake_chat(bad, "irrelevant"))
+    assert make_items.item_for(_doc(), 2, True, 0, "nebius", ["nebius"]) is None
+
+
+def test_generator_drops_answer_with_fake_citation(monkeypatch):
+    monkeypatch.setattr(make_items, "chat", _fake_chat(Q_OK, 'Always [S1: "the default is always always"].'))
+    assert make_items.item_for(_doc(), 2, True, 0, "nebius", ["nebius"]) is None
+
+
+def test_unanswerable_item_excludes_gold_and_needs_every_vote(monkeypatch):
+    monkeypatch.setattr(make_items, "chat", _fake_chat(Q_OK, "", "NO"))
+    it = make_items.item_for(_doc(), 2, False, 0, "nebius", ["nebius", "openrouter"])
+    assert it and it["response"] == common.REFUSAL and it["gold_sections"] == []
+    assert not any("default value is Always" in s["text"] for s in it["sections"])
+
+    def split_vote(provider, messages, temperature=0.7, max_tokens=800):
+        if "Write a question" in messages[-1]["content"]:
+            return Q_OK
+        return "NO" if provider == "nebius" else "YES"
+
+    monkeypatch.setattr(make_items, "chat", split_vote)
+    assert make_items.item_for(_doc(), 2, False, 0, "nebius", ["nebius", "openrouter"]) is None
+
+
+def test_context_ranks_by_question_and_respects_budget():
+    doc = _doc()
+    secs, gold = make_items.make_context(doc["sections"], 2, "restartPolicy default", True, random.Random(0))
+    assert len(secs) <= make_items.K_SECTIONS and len(gold) == 1
+    assert sum(len(s["text"]) for s in secs) <= make_items.MAX_CONTEXT_CHARS
+    assert [s["id"] for s in secs] == [f"S{i + 1}" for i in range(len(secs))]
+
+
+# --- dataset assembly ------------------------------------------------------------------------------------
+
+
+def test_build_datasets_drops_contaminated_rows(tmp_path):
+    def item(i, doc, q):
+        return {
+            "id": f"i{i}",
+            "doc_id": doc,
+            "question": q,
+            "sections": SECTIONS,
+            "answerable": True,
+            "gold_answer": "Always",
+            "gold_sections": ["S1"],
+            "support_quotes": [],
+            "response": "r",
+            "url": "u",
+            "license": "l",
+            "generator": "nebius: m",
+            "verifier": {},
+        }
+
+    shared = "what is the default value of the restart policy field in the spec of a pod object"
+    (tmp_path / "train_items.jsonl").write_text(
+        "\n".join(
+            json.dumps(x)
+            for x in [
+                item(1, "dtrain", "a clean training question about something else entirely"),
+                item(2, "dtrain", shared + " please"),
+                item(3, "deval", "question from a held-out document"),
+            ]
+        )
+    )
+    (tmp_path / "eval_items.jsonl").write_text(json.dumps(item(9, "deval", shared)))
+    (tmp_path / "splits.json").write_text(
+        json.dumps({"train": ["dtrain"], "eval": ["deval"], "test": [], "fresh": []})
+    )
+    (tmp_path / "docs.jsonl").write_text("")
+    out = tmp_path / "release"
+    subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "build_datasets.py"),
+            "--items-dir",
+            str(tmp_path),
+            "--replay",
+            str(tmp_path / "none.jsonl"),
+            "--docs",
+            str(tmp_path / "docs.jsonl"),
+            "--splits",
+            str(tmp_path / "splits.json"),
+            "--out",
+            str(out),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    report = json.loads((out / "report.json").read_text())
+    assert report["sft_rows"] == 1 and report["dropped_held_doc"] == 1 and report["dropped_ngram_overlap"] == 1
+
+
+# --- general-ability graders -----------------------------------------------------------------------------
+
+
+def test_ifeval_checks():
+    assert ifeval_checks.follows_all("hello world", ["punctuation:no_comma"], [{}])
+    assert not ifeval_checks.follows_all("hello, world", ["punctuation:no_comma"], [{}])
+    assert ifeval_checks.follows_all(
+        "one two three",
+        ["length_constraints:number_words"],
+        [{"relation": "less than", "num_words": 5, "unused": None}],
+    )
+    assert not ifeval_checks.is_supported(["language:response_language"])
+
+
+def test_bfcl_grader():
+    gt = [{"calculate_triangle_area": {"base": [10], "height": [5], "unit": ["units", ""]}}]
+    ok = '<tool_call>\n{"name": "calculate_triangle_area", "arguments": {"base": 10, "height": 5}}\n</tool_call>'
+    wrong = '<tool_call>\n{"name": "calculate_triangle_area", "arguments": {"base": 10, "height": 6}}\n</tool_call>'
+    extra = (
+        '<tool_call>\n{"name": "calculate_triangle_area", "arguments": {"base": 10, "height": 5, "x": 1}}'
+        "\n</tool_call>"
+    )
+    assert general.grade_tool_call(ok, gt)
+    assert not general.grade_tool_call(wrong, gt)
+    assert not general.grade_tool_call(extra, gt)
+    assert not general.grade_tool_call("The area is 25.", gt)
+
+
+def test_bfcl_schema_conversion():
+    s = general._to_json_schema({"type": "dict", "properties": {"x": {"type": "float"}}})
+    assert s["type"] == "object" and s["properties"]["x"]["type"] == "number"
+
+
+# --- GRPO rewards ----------------------------------------------------------------------------------------
+
+
+def test_verifier_reward_orders_answers():
+    ans = {"sections": SECTIONS, "answerable": True, "gold_answer": "Always"}
+    good = grpo_data.verifier_reward(ans, 'The default is Always [S1: "The default value is Always"].')
+    fake = grpo_data.verifier_reward(ans, 'The default is Always [S1: "default is surely always"].')
+    refuse = grpo_data.verifier_reward(ans, common.REFUSAL)
+    assert good > fake > refuse == 0.0
+    una = {"sections": SECTIONS, "answerable": False, "gold_answer": common.REFUSAL}
+    assert grpo_data.verifier_reward(una, common.REFUSAL) == 1.0
+
+
+def test_merge_matches_by_text_and_drops_flat_groups(tmp_path):
+    rows = [
+        {
+            "id": "a",
+            "prompt": [{"role": "user", "content": "qa"}],
+            "answer": "x",
+            "completions": [[{"role": "assistant", "content": t}] for t in ("r1", "r2", "r3")],
+            "verifier_rewards": [1.0, 0.0, 0.5],
+        },
+        {
+            "id": "b",
+            "prompt": [{"role": "user", "content": "qb"}],
+            "answer": "x",
+            "completions": [[{"role": "assistant", "content": t}] for t in ("s1", "s2")],
+            "verifier_rewards": [0.5, 0.5],
+        },
+    ]
+    # the scorer dropped r2 (unscorable) and kept the order of the rest
+    scored = [
+        {
+            "id": "a",
+            "prompt": rows[0]["prompt"],
+            "completions": [rows[0]["completions"][i] for i in (0, 2)],
+            "rewards": [1.0, 0.0],
+        },
+        {"id": "b", "prompt": rows[1]["prompt"], "completions": rows[1]["completions"], "rewards": [1.0, 1.0]},
+    ]
+    (tmp_path / "rows.jsonl").write_text("\n".join(map(json.dumps, rows)))
+    (tmp_path / "wc.jsonl").write_text("\n".join(map(json.dumps, scored)))
+    out = tmp_path / "grpo.jsonl"
+    grpo_data.cmd_merge(type("A", (), {"rows": tmp_path / "rows.jsonl", "scored": tmp_path / "wc.jsonl", "out": out}))
+    got = [json.loads(x) for x in out.read_text().splitlines()]
+    assert len(got) == 1 and got[0]["id"] == "a"
+    assert got[0]["rewards"] == [1.0 + 1.0 * grpo_data.WC_WEIGHT, 0.5 + 0.0 * grpo_data.WC_WEIGHT]
