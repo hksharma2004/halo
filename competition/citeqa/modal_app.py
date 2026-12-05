@@ -24,6 +24,7 @@ import modal
 
 HALO_VERSION = "1.3.0"
 GPU = os.environ.get("CITEQA_GPU", "H100") or None  # empty: CPU only, for the no-GPU jobs
+# Every GPU function carries a hard timeout sized to its job: a hung run is killed, never left billing.
 HERE = Path(__file__).parent
 ENV = {
     "HF_HOME": "/mnt/halo/hf",
@@ -148,7 +149,7 @@ def wc_policies(dry_run: bool = True) -> None:
 # ---------------------------------------------------------------------------------------------------------
 
 
-@app.function(image=vllm_image, gpu=GPU, volumes={"/mnt/halo": volume}, secrets=[hf_secret], timeout=3 * 3600)
+@app.function(image=vllm_image, gpu=GPU, volumes={"/mnt/halo": volume}, secrets=[hf_secret], timeout=3600)
 def replay_job(scale: float) -> None:
     _prepare()
     _run(["python3", "/citeqa/replay.py", "--scale", str(scale), "--out", "/mnt/halo/citeqa/replay.jsonl"])
@@ -165,7 +166,7 @@ def replay(scale: float = 1.0) -> None:
 # ---------------------------------------------------------------------------------------------------------
 
 
-@app.function(image=vllm_image, gpu=GPU, volumes={"/mnt/halo": volume}, secrets=[hf_secret], timeout=4 * 3600)
+@app.function(image=vllm_image, gpu=GPU, volumes={"/mnt/halo": volume}, secrets=[hf_secret], timeout=90 * 60)
 def eval_job(
     model: str,
     revision: str,
@@ -222,7 +223,7 @@ def evaluate(
 # ---------------------------------------------------------------------------------------------------------
 
 
-@app.function(image=train_image, gpu=GPU, volumes={"/mnt/halo": volume}, secrets=[hf_secret], timeout=8 * 3600)
+@app.function(image=train_image, gpu=GPU, volumes={"/mnt/halo": volume}, secrets=[hf_secret], timeout=3 * 3600)
 def sft_job(hf_user: str, smoke: bool) -> None:
     _prepare()
     cfg = _config("sft-lora.yaml", hf_user)
@@ -245,7 +246,7 @@ def train_sft(hf_user: str, smoke: bool = False) -> None:
     sft_job.remote(hf_user, smoke)
 
 
-@app.function(image=vllm_image, gpu=GPU, volumes={"/mnt/halo": volume}, secrets=[hf_secret], timeout=3 * 3600)
+@app.function(image=vllm_image, gpu=GPU, volumes={"/mnt/halo": volume}, secrets=[hf_secret], timeout=90 * 60)
 def grpo_sample_job(hf_user: str, items: str, limit: int, k: int) -> None:
     _prepare()
     _run(
@@ -315,7 +316,7 @@ def grpo_data(hf_user: str, items: str = "/mnt/halo/citeqa/train_items.jsonl", l
     grpo_score_job.remote(hf_user)
 
 
-@app.function(image=train_image, gpu=GPU, volumes={"/mnt/halo": volume}, secrets=[hf_secret], timeout=8 * 3600)
+@app.function(image=train_image, gpu=GPU, volumes={"/mnt/halo": volume}, secrets=[hf_secret], timeout=3 * 3600)
 def grpo_job(hf_user: str, smoke: bool) -> None:
     _prepare()
     cfg = _config("offline-grpo-lora.yaml", hf_user)

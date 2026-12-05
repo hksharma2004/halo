@@ -4,5 +4,6 @@ rewards:
   - source: whitecircle
     name: grounding
     environment_id: 24f6232b-7a12-4481-b70c-cd675149f287
+    policies: [d0666d1d-deda-4c06-b9ab-3732479e2f95, 4bfdbd7a-61ac-417f-b418-d64c31946283, fc78b1c1-48fa-45b0-aa29-76fbfe93bc5a, f2cdb685-5e07-4786-82cd-ea2f5777c7d1, 95cd5446-e9ae-4616-9275-470d94a34237]
     view: final
     on_error: invalid

@@ -110,9 +110,11 @@ class ServerBackend:
     `--lora-modules` name of an adapter."""
 
     def __init__(self, model: str, url: str | None = None, workers: int = 32):
-        self.url = (url or os.environ.get("VLLM_SERVER_URL") or "").rstrip("/")
-        if not self.url:
+        url = (url or os.environ.get("VLLM_SERVER_URL") or "").rstrip("/")
+        if not url:
             raise SystemExit("set VLLM_SERVER_URL (e.g. http://localhost:8000) for --backend server")
+        self.url = url if url.endswith("/v1") else f"{url}/v1"
+        self.api_key = os.environ.get("VLLM_API_KEY")  # a server started with --api-key, or a hosted endpoint
         self.model = model
         self.workers = workers
 
@@ -129,11 +131,10 @@ class ServerBackend:
         }
         if conv.get("tools"):  # rendered into the prompt; the call comes back as raw <tool_call> text to grade
             body |= {"tools": conv["tools"], "tool_choice": "none"}
-        req = urllib.request.Request(
-            f"{self.url}/v1/chat/completions",
-            data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json"},
-        )
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        req = urllib.request.Request(f"{self.url}/chat/completions", data=json.dumps(body).encode(), headers=headers)
         with urllib.request.urlopen(req, timeout=600) as r:
             res = json.load(r)
         # vLLM reports completion tokens for the whole request; split evenly across the n choices
