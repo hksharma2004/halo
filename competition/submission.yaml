@@ -106,11 +106,11 @@ finetune:
                         # make it public for your final submission.
   recipe: ""            # path of the Halo config you trained with
   command: ""           # the training command you ran. Its seed goes in result.seed.
-  dataset: ""           # where your FULL training dataset is, on HuggingFace
-  dataset_code: ""      # path of the code that generated it
-  generated_with: []    # models that generated the data, each as "<service>: <model>"
-  eval_command: ""      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
-  eval_data: ""         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
+  dataset: "hksharma2004/citeqa-sft"           # where your FULL training dataset is, on HuggingFace
+  dataset_code: "competition/citeqa"      # path of the code that generated it
+  generated_with: ["nebius: deepseek-ai/DeepSeek-V4.1-Flash-1017", "openrouter: qwen/qwen3-235b-a22b-2507"]    # models that generated the data, each as "<service>: <model>"
+  eval_command: "python competition/citeqa/evaluate.py --backend server --model citeqa --data hksharma2004/citeqa-eval@test --seeds 0 1 2 --out /tmp/citeqa-eval"      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
+  eval_data: "hksharma2004/citeqa-eval (test split)"         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
   post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup
 
