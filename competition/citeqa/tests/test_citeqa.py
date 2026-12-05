@@ -18,6 +18,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import build_datasets  # noqa: E402
 import common  # noqa: E402
 import general  # noqa: E402
 import generation  # noqa: E402
@@ -421,3 +422,27 @@ def test_server_backend_sends_sampling_and_tools_and_reads_choices(monkeypatch):
     assert "tools" not in bodies[0] and bodies[1]["tool_choice"] == "none"
     with pytest.raises(SystemExit):
         generation.build_backend("server", "citeqa", "rev", None)
+
+
+def test_every_dataset_card_fills_from_a_release(tmp_path):
+    sft = [
+        {"kind": "docqa-answerable", "generator": "nebius: m1"},
+        {"kind": "docqa-unanswerable", "generator": "openrouter: m2"},
+        {"kind": "docqa-answerable", "generator": "nebius: m1"},
+        {"kind": "replay-gsm8k", "generator": "self"},
+    ]
+    (tmp_path / "citeqa-sft.jsonl").write_text("".join(json.dumps(r) + "\n" for r in sft))
+    report = {
+        "sft_rows": 4,
+        "mix": {"docqa-answerable": 2, "docqa-unanswerable": 1, "replay-gsm8k": 1},
+        "eval_rows": {"eval": 7, "test": 9},
+        "docs": 11,
+        "dropped_ngram_overlap": 3,
+    }
+    (tmp_path / "report.json").write_text(json.dumps(report))
+    fields = build_datasets.card_fields(tmp_path, "someone")
+    assert (fields["doc_qa_rows"], fields["replay_rows"], fields["replay_pct"]) == (3, 1, 25)
+    assert fields["writers"] == "nebius: m1 (2 rows); openrouter: m2 (1 rows)"
+    for card in (ROOT / "cards").glob("*.md"):
+        text = card.read_text().format(**fields)  # a field the card names and the release lacks raises here
+        assert "White Circle Halo Competition" in text

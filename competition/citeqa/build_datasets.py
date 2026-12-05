@@ -6,7 +6,7 @@
 
     uv run competition/citeqa/build_datasets.py --items-dir data/citeqa --replay data/citeqa/replay.jsonl \
         --docs data/citeqa/docs.jsonl --splits data/citeqa/splits.json --out data/citeqa/release \
-        [--push <hf-user>]
+    uv run competition/citeqa/build_datasets.py --out data/citeqa/release --publish <hf-user>   # push, no rebuild
 
 Writes three datasets:
     citeqa-sft    train rows for Halo SFT: `prompt` (messages incl. the answer), `tools`, `question` (the text
@@ -44,6 +44,47 @@ def read_jsonl(path: Path) -> list[dict]:
     return [json.loads(x) for x in path.read_text().splitlines() if x.strip()] if path.exists() else []
 
 
+def card_fields(out: Path, user: str) -> dict:
+    """The numbers the dataset cards quote, read from a built release."""
+    report = json.loads((out / "report.json").read_text())
+    sft = read_jsonl(out / "citeqa-sft.jsonl")
+    writers = Counter(r["generator"] for r in sft if r["kind"].startswith("docqa"))
+    replay = report["mix"].get("replay", 0) + sum(v for k, v in report["mix"].items() if k.startswith("replay-"))
+    return {
+        "sft_rows": report["sft_rows"],
+        "doc_qa_rows": report["sft_rows"] - replay,
+        "replay_rows": replay,
+        "replay_pct": round(100 * replay / report["sft_rows"]),
+        "n_docs": report["docs"],
+        "dropped_overlap": report.get("dropped_ngram_overlap", 0),
+        "writers": "; ".join(f"{name} ({n} rows)" for name, n in writers.most_common()),
+        "eval_rows": report["eval_rows"].get("eval", 0),
+        "test_rows": report["eval_rows"].get("test", 0),
+        "sft_repo": f"https://huggingface.co/datasets/{user}/citeqa-sft",
+    }
+
+
+def publish(out: Path, user: str) -> None:
+    """Push the release as private datasets, each with its card from cards/."""
+    from datasets import Dataset, DatasetDict  # noqa: PLC0415 - only needed to publish
+    from huggingface_hub import DatasetCard  # noqa: PLC0415
+
+    fields = card_fields(out, user)
+    evals = {s: read_jsonl(out / f"citeqa-eval-{s}.jsonl") for s in ("eval", "test", "fresh")}
+    parts = {
+        "citeqa-sft": DatasetDict({"train": Dataset.from_list(read_jsonl(out / "citeqa-sft.jsonl"))}),
+        "citeqa-eval": DatasetDict({s: Dataset.from_list(r) for s, r in evals.items() if r}),
+        "citeqa-docs": DatasetDict({"train": Dataset.from_list(read_jsonl(out / "citeqa-docs.jsonl"))}),
+    }
+    for name, data in parts.items():
+        repo = f"{user}/{name}"
+        data.push_to_hub(repo, private=True)
+        card = DatasetCard.load(repo)  # keeps the dataset_info header push_to_hub wrote
+        card.text = (Path(__file__).parent / "cards" / f"{name}.md").read_text().format(**fields)
+        card.push_to_hub(repo)
+        print(f"pushed {repo} (private)")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--items-dir", default="data/citeqa", help="holds {train,eval,test,fresh}_items.jsonl")
@@ -53,8 +94,11 @@ def main() -> None:
     ap.add_argument("--replay-share", type=float, default=0.15)
     ap.add_argument("--seed", type=int, default=1234)
     ap.add_argument("--out", default="data/citeqa/release")
-    ap.add_argument("--push", help="HF user or org: push private datasets <push>/citeqa-{sft,eval,docs}")
+    ap.add_argument("--publish", metavar="USER", help="push the built --out as private <USER>/citeqa-{sft,eval,docs}")
     args = ap.parse_args()
+    if args.publish:
+        publish(Path(args.out), args.publish)
+        return
 
     items_dir, out = Path(args.items_dir), Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -148,15 +192,6 @@ def main() -> None:
     }
     (out / "report.json").write_text(json.dumps(report, indent=1))
     print(json.dumps(report, indent=1))
-
-    if args.push:
-        from datasets import Dataset, DatasetDict  # noqa: PLC0415 - only needed to publish
-
-        DatasetDict({"train": Dataset.from_list(sft)}).push_to_hub(f"{args.push}/citeqa-sft", private=True)
-        DatasetDict({s: Dataset.from_list(r) for s, r in eval_rows.items()}).push_to_hub(
-            f"{args.push}/citeqa-eval", private=True
-        )
-        DatasetDict({"train": Dataset.from_list(docs)}).push_to_hub(f"{args.push}/citeqa-docs", private=True)
 
 
 if __name__ == "__main__":

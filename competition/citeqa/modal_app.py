@@ -2,6 +2,8 @@
 
     modal run competition/citeqa/modal_app.py::smoke                        # no GPU: caches images, lists packages
     CITEQA_WHITECIRCLE=1 modal run competition/citeqa/modal_app.py::wc_policies [--no-dry-run]
+    modal volume put citeqa data/citeqa/release /citeqa/release && \
+        CITEQA_GPU= modal run competition/citeqa/modal_app.py::publish --hf-user <user>
     modal run competition/citeqa/modal_app.py::replay --scale 1.0
     modal run competition/citeqa/modal_app.py::evaluate --model Qwen/Qwen3-4B-Instruct-2507 --tag base
     modal run competition/citeqa/modal_app.py::train_sft --hf-user <user> [--smoke]
@@ -159,6 +161,17 @@ def replay_job(scale: float) -> None:
 @app.local_entrypoint()
 def replay(scale: float = 1.0) -> None:
     replay_job.remote(scale)
+
+
+@app.function(image=train_image, volumes={"/mnt/halo": volume}, secrets=[hf_secret], timeout=1800)
+def publish_job(hf_user: str) -> None:
+    """No GPU: push the release built locally and uploaded to the Volume as private datasets with their cards."""
+    _run(["python", "/citeqa/build_datasets.py", "--out", "/mnt/halo/citeqa/release", "--publish", hf_user])
+
+
+@app.local_entrypoint()
+def publish(hf_user: str) -> None:
+    publish_job.remote(hf_user)
 
 
 # ---------------------------------------------------------------------------------------------------------
