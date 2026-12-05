@@ -106,6 +106,24 @@ def scrape(url: str) -> dict | None:
     return {"title": (meta.get("title") or url).strip(), "sections": sections}
 
 
+def resection(out: Path) -> None:
+    """Rebuild every document of `out` from its cached reply: no scrapes, no credits. Drops ones that now fail."""
+    rows, dropped = [], 0
+    for line in out.read_text().splitlines():
+        row = json.loads(line)
+        if not (cache_dir / f"{sha256(row['url'])[:20]}.json").exists():
+            raise SystemExit(f"no cached reply for {row['url']}")
+        doc = scrape(row["url"])
+        if doc is None:
+            dropped += 1
+            continue
+        row["sections"] = doc["sections"]
+        row["sha256"] = sha256("\n".join(s["text"] for s in doc["sections"]))
+        rows.append(row)
+    out.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+    print(f"re-sectioned {len(rows)} documents, dropped {dropped}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--sources", default=str(HERE / "sources.yaml"))
@@ -115,6 +133,7 @@ def main() -> None:
     ap.add_argument("--max-per-source", type=int, default=0, help="cap documents per source (a cheap trial run)")
     ap.add_argument("--cache", default="data/citeqa/raw", help="raw Firecrawl replies, reused on every rerun")
     ap.add_argument("--only", nargs="*", help="limit to these source names")
+    ap.add_argument("--resection", action="store_true", help="re-section --out from the cache after a cleaning change")
     args = ap.parse_args()
     load_env()
     global cache_dir
@@ -123,6 +142,9 @@ def main() -> None:
     cfg = yaml.safe_load(Path(args.sources).read_text())
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
+    if args.resection:
+        resection(out)
+        return
     have = {}
     if out.exists():
         for line in out.read_text().splitlines():

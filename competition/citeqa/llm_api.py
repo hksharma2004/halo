@@ -32,8 +32,8 @@ PROVIDERS = {
         "OPENROUTER_BASE_URL",
         "https://openrouter.ai/api/v1",
         "OPENROUTER_MODEL",
-        "z-ai/glm-5.3-flash",
-        {"reasoning": {"enabled": False}},
+        "qwen/qwen3-235b-a22b-2507",
+        {},
     ),
 }
 

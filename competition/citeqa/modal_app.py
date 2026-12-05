@@ -1,14 +1,16 @@
 """Modal jobs for the cited document-QA project, on Halo's public 1.3.0 images (the base commit's release).
 
     modal run competition/citeqa/modal_app.py::smoke                        # no GPU: caches images, lists packages
+    CITEQA_WHITECIRCLE=1 modal run competition/citeqa/modal_app.py::wc_policies [--no-dry-run]
     modal run competition/citeqa/modal_app.py::replay --scale 1.0
     modal run competition/citeqa/modal_app.py::evaluate --model Qwen/Qwen3-4B-Instruct-2507 --tag base
     modal run competition/citeqa/modal_app.py::train_sft --hf-user <user> [--smoke]
     modal run competition/citeqa/modal_app.py::grpo_sample --hf-user <user>
     modal run competition/citeqa/modal_app.py::train_grpo --hf-user <user>
 
-Secrets: `huggingface-secret` (HF_TOKEN, write) and, for White Circle scoring, `whitecircle-secret`
-(WHITECIRCLE_API_KEY). Outputs land on the `citeqa` Volume under /mnt/halo.
+Secrets: `huggingface-secret` (HF_TOKEN, write) and, for White Circle scoring, `custom-secret`
+(WHITECIRCLE_API_KEY), named only when CITEQA_WHITECIRCLE=1 is set at launch.
+Outputs land on the `citeqa` Volume under /mnt/halo.
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ from pathlib import Path
 import modal
 
 HALO_VERSION = "1.3.0"
-GPU = os.environ.get("CITEQA_GPU", "H100")
+GPU = os.environ.get("CITEQA_GPU", "H100") or None  # empty: CPU only, for the no-GPU jobs
 HERE = Path(__file__).parent
 ENV = {
     "HF_HOME": "/mnt/halo/hf",
@@ -41,11 +43,14 @@ train_image = (
 vllm_image = (
     modal.Image.from_registry(f"public.ecr.aws/whitecircle/halo:vllm-0.32.0-{HALO_VERSION}")
     .entrypoint([])
+    .run_commands('ln -sf "$(command -v python3)" /usr/local/bin/python')  # Modal looks for `python`
     .env(ENV)
     .add_local_dir(HERE, "/citeqa", ignore=["data", "__pycache__"])
 )
 volume = modal.Volume.from_name("citeqa", create_if_missing=True, version=2)
 hf_secret = modal.Secret.from_name("huggingface-secret")
+# Modal resolves every secret an app names at launch, so the White Circle one is named only for the GRPO scoring run.
+wc_secrets = [modal.Secret.from_name("custom-secret")] if os.environ.get("CITEQA_WHITECIRCLE") else []
 app = modal.App("citeqa")
 
 
@@ -102,6 +107,35 @@ def smoke() -> None:
     """No GPU: pulls and caches both images and reports which packages each one holds."""
     probe_train_image.remote()
     probe_vllm_image.remote()
+
+
+WC_ENVIRONMENT = "24f6232b-7a12-4481-b70c-cd675149f287"
+
+
+@app.function(image=train_image, secrets=wc_secrets, timeout=600)
+def wc_policies_job(dry_run: bool) -> None:
+    """No GPU: create the grounding policies in the White Circle environment (or show what a run would change)."""
+    _run(
+        [
+            "halo",
+            "run",
+            "create-whitecircle-policies",
+            "--",
+            "--environment-id",
+            WC_ENVIRONMENT,
+            "--policies",
+            "/citeqa/configs/whitecircle-policies.json",
+            "--region",
+            "us",
+        ]
+        + (["--dry-run"] if dry_run else []),
+        cwd="/workspace",
+    )
+
+
+@app.local_entrypoint()
+def wc_policies(dry_run: bool = True) -> None:
+    wc_policies_job.remote(dry_run)
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -232,25 +266,19 @@ def grpo_sample_job(hf_user: str, items: str, limit: int, k: int) -> None:
 @app.function(
     image=train_image,
     volumes={"/mnt/halo": volume},
-    secrets=[hf_secret, modal.Secret.from_name("whitecircle-secret")],
+    secrets=[hf_secret, *wc_secrets],
     timeout=6 * 3600,
 )
 def grpo_score_job(hf_user: str) -> None:
     """No GPU: White Circle scoring, merge with the verifier rewards, push the GRPO dataset."""
     from datasets import Dataset  # noqa: PLC0415
 
-    cfg = (
-        Path("/citeqa/configs/whitecircle-score.yaml")
-        .read_text()
-        .replace("WHITECIRCLE_ENVIRONMENT_ID", os.environ["WHITECIRCLE_ENVIRONMENT_ID"])
-    )
-    Path("/mnt/halo/tmp/whitecircle-score.yaml").write_text(cfg)
     _run(
         [
             "halo",
             "run",
             "score-offline-grpo",
-            "/mnt/halo/tmp/whitecircle-score.yaml",
+            "/citeqa/configs/whitecircle-score.yaml",
             "--input",
             "/mnt/halo/citeqa/grpo-rows.jsonl",
             "--output",

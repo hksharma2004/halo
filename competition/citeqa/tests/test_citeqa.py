@@ -347,6 +347,14 @@ def test_cleaning_strips_heading_noise_escapes_and_navigation():
     assert "operator.__matmul__" in secs[1]["text"]
 
 
+def test_cleaning_drops_page_stamps_but_keeps_sentences_about_updates():
+    md = (
+        "Ticks spread Lyme disease.\nUpdated: November 20, 2026\n**Reviewed:** Nov 2026\n"
+        "- Food Poisoning Risk Jan. 31, 2025, visit link for details.\nUpdate the config file before a restart."
+    )
+    assert common.clean_markdown(md) == "Ticks spread Lyme disease.\nUpdate the config file before a restart."
+
+
 def test_table_of_contents_run_is_navigation():
     toc = "27.4.1. ANALYZE Progress Reporting27.4.2. CLUSTER Progress Reporting27.4.3. COPY Progress Reporting"
     assert common.is_navigation("Introduction", toc)

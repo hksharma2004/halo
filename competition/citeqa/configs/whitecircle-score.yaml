@@ -3,6 +3,6 @@
 rewards:
   - source: whitecircle
     name: grounding
-    environment_id: WHITECIRCLE_ENVIRONMENT_ID
+    environment_id: 24f6232b-7a12-4481-b70c-cd675149f287
     view: final
     on_error: invalid

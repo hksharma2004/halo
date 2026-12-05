@@ -27,6 +27,7 @@ import random
 import re
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from itertools import zip_longest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -73,6 +74,7 @@ Write a question that:
 - can be answered fully from this section alone, with a specific fact (a value, name, condition, step, limit, reason);
 - a person who reads the document would realistically ask; no "according to the section" phrasing;
 - cannot be answered from general knowledge alone;
+- is about the subject matter, never about the web page itself (update dates, links, menus, related pages);
 - {style}
 
 Then give a short gold answer (at most 15 words) and 1-2 supporting quotes copied character for character
@@ -233,8 +235,11 @@ def main() -> None:
         ids = set(json.loads(Path(args.splits).read_text())[args.split])
         docs = [d for d in map(json.loads, Path(args.docs).read_text().splitlines()) if d["doc_id"] in ids]
     docs.sort(key=lambda d: d["doc_id"])
-    if args.limit_docs:
-        docs = docs[: args.limit_docs]
+    if args.limit_docs:  # take sources in turn so a small run still covers all of them
+        by_source: dict[str, list[dict]] = {}
+        for d in docs:
+            by_source.setdefault(d["source"], []).append(d)
+        docs = [d for group in zip_longest(*by_source.values()) for d in group if d][: args.limit_docs]
 
     mix = [(name, float(share)) for name, share in (x.split(":") for x in args.providers.split(","))]
     checkers = [name for name, _ in mix]

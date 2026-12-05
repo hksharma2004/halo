@@ -50,6 +50,12 @@ _LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
 _HEADING = re.compile(r"^(#{1,4})\s+(.*\S)\s*#*\s*$")
 _MD_ESCAPE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!|])")
 _TITLE_NOISE = re.compile(r"\s*(Heading self-link|¶|\\?#)\s*$")
+# page stamps and link teasers: true of the web page, not of what the document says
+_PAGE_STAMP = re.compile(
+    r"^\W*(updated|reviewed|last updated|last reviewed|page last reviewed|content source|published)\b.{0,80}$"
+    r"|visit link for details",
+    re.IGNORECASE | re.MULTILINE,
+)
 _BOILERPLATE_TITLES = {
     "navigation",
     "keyboard shortcuts",
@@ -81,12 +87,13 @@ _TOC_ENTRY = re.compile(r"\d+\.\d+(\.\d+)*\.?\s?[A-Z]")
 
 
 def clean_markdown(md: str) -> str:
-    """Drop images and link targets, keep link text, undo markdown escapes; collapse runs of blank lines."""
+    """Drop images, link targets and page stamps, keep link text, undo markdown escapes; collapse blank-line runs."""
     md = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", md)
     md = _LINK.sub(r"\1", md)
     md = re.sub(r"<[^>\n]+>", "", md)  # stray inline html
     md = _MD_ESCAPE.sub(r"\1", md)
     md = md.replace("\u00a0", " ")
+    md = "\n".join(x for x in md.splitlines() if not _PAGE_STAMP.search(x))
     md = re.sub(r"\n{3,}", "\n\n", md)
     return md.strip()
 
