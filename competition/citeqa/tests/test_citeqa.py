@@ -455,3 +455,10 @@ def test_every_dataset_card_fills_from_a_release(tmp_path):
     for card in (ROOT / "cards").glob("*.md"):
         text = card.read_text().format(**fields)  # a field the card names and the release lacks raises here
         assert "White Circle Halo Competition" in text
+
+
+def test_meta_questions_are_caught_and_subject_questions_kept():
+    assert common.is_meta_question("Why is the information on this page reviewed by subject matter experts?")
+    assert common.is_meta_question("When can an admin change a password according to the document?")
+    assert not common.is_meta_question("What is the default link local range handled by the ip-masq agent?")
+    assert not common.is_meta_question("Which page size does PostgreSQL use for heap files?")

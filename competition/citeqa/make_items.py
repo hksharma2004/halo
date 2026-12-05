@@ -38,6 +38,7 @@ from common import (  # noqa: E402
     check_response,
     clean_markdown,
     gold_recall,
+    is_meta_question,
     norm,
     rank_sections,
     render_sections,
@@ -142,7 +143,7 @@ def item_for(doc: dict, gold_idx: int, answerable: bool, seed: int, provider: st
             ],
         )
     )
-    if not q or not q.get("question") or not q.get("gold_answer"):
+    if not q or not q.get("question") or not q.get("gold_answer") or is_meta_question(q["question"]):
         return None
     quotes = [x for x in q.get("quotes", []) if isinstance(x, str)]
     if not quotes or not all(norm(x) in norm(sec["text"]) for x in quotes):

@@ -192,6 +192,16 @@ def build_messages(sections: list[dict], question: str) -> list[dict]:
 # ---------------------------------------------------------------------------------------------------------
 
 
+_META_QUESTION = re.compile(
+    r"\b(this|the) (web ?)?page\b|\baccording to the (document|section|text|page|documentation)\b", re.IGNORECASE
+)
+
+
+def is_meta_question(question: str) -> bool:
+    """A question about the page or that leans on "according to the document" rather than asking about the subject."""
+    return bool(_META_QUESTION.search(question))
+
+
 def is_refusal(response: str) -> bool:
     return norm(response).rstrip(".").lower() == REFUSAL.rstrip(".").lower()
 

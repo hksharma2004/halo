@@ -28,7 +28,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import build_messages  # noqa: E402
+from common import build_messages, is_meta_question  # noqa: E402
 
 NGRAM = 13
 
@@ -121,6 +121,9 @@ def main() -> None:
             stats["dropped_duplicate_question"] += 1
             continue
         seen_questions.add(key)
+        if is_meta_question(it["question"]):
+            stats["dropped_meta_question"] += 1
+            continue
         if it["doc_id"] in held_docs:
             stats["dropped_held_doc"] += 1
             continue
