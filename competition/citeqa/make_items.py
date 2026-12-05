@@ -31,21 +31,24 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from common import (  # noqa: E402
+    CITATION_RE,
     REFUSAL,
     build_messages,
     check_response,
     clean_markdown,
+    gold_recall,
     norm,
     rank_sections,
     render_sections,
     sectionize,
     sha256,
 )
-from llm_api import chat, load_env, model_name  # noqa: E402
+from llm_api import chat, load_env, model_name, usage  # noqa: E402
 
 K_SECTIONS = 5  # sections shown per item
 MAX_CONTEXT_CHARS = 14_000
 UNANSWERABLE_SHARE = 0.20
+SPAN_ANSWER_BAR = 0.5
 
 
 def parse_json(text: str) -> dict | None:
@@ -153,15 +156,24 @@ def item_for(doc: dict, gold_idx: int, answerable: bool, seed: int, provider: st
             msgs[-1]["content"] += ANSWER_PROMPT_SUFFIX
             r = chat(provider, msgs, temperature=t, max_tokens=400).strip()
             c = check_response(r, secs)
-            cited = {f"S{m}" for m in re.findall(r"\[S(\d+):", r)}
-            if not c["refusal"] and c["all_valid"] and c["claim_coverage"] >= 0.99 and cited & set(gold):
+            cites = CITATION_RE.findall(r)
+            cited = {f"S{sid}" for sid, _ in cites}
+            # the quotes themselves must carry the answer, not just sit near it
+            spans_hold_answer = gold_recall(" ".join(span for _, span in cites), q["gold_answer"]) >= SPAN_ANSWER_BAR
+            if (
+                not c["refusal"]
+                and c["all_valid"]
+                and c["claim_coverage"] >= 0.99
+                and cited & set(gold)
+                and spans_hold_answer
+            ):
                 response, verdict = r, c
                 break
         if response is None:
             return None
     else:
         check = [{"role": "user", "content": CHECK_PROMPT.format(ctx=render_sections(secs), question=q["question"])}]
-        votes = {c: chat(c, check, temperature=0.0, max_tokens=5).strip().upper() for c in checkers}
+        votes = {c: chat(c, check, temperature=0.0, max_tokens=16).strip().upper() for c in checkers}
         if not all(v.startswith("NO") for v in votes.values()):
             return None  # the answer leaks through another section: not a valid unanswerable item
         response, verdict = REFUSAL, {"refusal": True, "unanswerable_votes": votes}
@@ -259,6 +271,7 @@ def main() -> None:
             if n % 25 == 0:
                 print(f"  {n}/{len(jobs)} done, {ok} kept", file=sys.stderr)
     print(f"kept {ok}/{len(jobs)}", file=sys.stderr)
+    print("tokens billed: " + json.dumps({k: dict(v) for k, v in usage.items() if v}), file=sys.stderr)
 
 
 if __name__ == "__main__":

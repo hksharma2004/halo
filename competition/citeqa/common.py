@@ -48,15 +48,71 @@ def sha256(text: str) -> str:
 
 _LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
 _HEADING = re.compile(r"^(#{1,4})\s+(.*\S)\s*#*\s*$")
+_MD_ESCAPE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!|])")
+_TITLE_NOISE = re.compile(r"\s*(Heading self-link|¶|\\?#)\s*$")
+_BOILERPLATE_TITLES = {
+    "navigation",
+    "keyboard shortcuts",
+    "getting help",
+    "table of contents",
+    "contents",
+    "on this page",
+    "related",
+    "related pages",
+    "feedback",
+    "share",
+    "menu",
+    "footer",
+    "search",
+}
+_BOILERPLATE_PREFIXES = (
+    "submit correction",
+    "report a problem",
+    "sponsored",
+    "corporate members",
+    "support django",
+    "was this page helpful",
+    "last updated",
+    "page last reviewed",
+    "sources",
+    "related links",
+)
+_TOC_ENTRY = re.compile(r"\d+\.\d+(\.\d+)*\.?\s?[A-Z]")
 
 
 def clean_markdown(md: str) -> str:
-    """Drop images and link targets, keep link text; collapse runs of blank lines."""
+    """Drop images and link targets, keep link text, undo markdown escapes; collapse runs of blank lines."""
     md = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", md)
     md = _LINK.sub(r"\1", md)
     md = re.sub(r"<[^>\n]+>", "", md)  # stray inline html
+    md = _MD_ESCAPE.sub(r"\1", md)
+    md = md.replace("\u00a0", " ")
     md = re.sub(r"\n{3,}", "\n\n", md)
     return md.strip()
+
+
+def clean_title(title: str) -> str:
+    title = title.replace("**", "").replace("__", "").strip()
+    while True:
+        cleaned = _TITLE_NOISE.sub("", title).strip()
+        if cleaned == title:
+            return cleaned
+        title = cleaned
+
+
+def is_navigation(title: str, body: str) -> bool:
+    """A menu, table of contents or site chrome rather than document content."""
+    t = title.lower()
+    if t in _BOILERPLATE_TITLES or t.startswith(_BOILERPLATE_PREFIXES):
+        return True
+    lines = [x.strip() for x in body.splitlines() if x.strip()]
+    if not lines:
+        return True
+    short_items = sum(1 for x in lines if re.match(r"^([-*+]|\d+\.)\s", x) and len(x.split()) <= 6)
+    words = len(body.split())
+    if short_items / len(lines) >= 0.6 and words < 200:
+        return True
+    return len(_TOC_ENTRY.findall(body)) >= 3 and words < 120
 
 
 def sectionize(md: str, min_chars: int = 200, max_chars: int = 3500) -> list[dict]:
@@ -75,7 +131,7 @@ def sectionize(md: str, min_chars: int = 200, max_chars: int = 3500) -> list[dic
         if m:
             if "\n".join(lines).strip():
                 raw.append([title, lines])
-            title, lines = m.group(2).strip(), []
+            title, lines = clean_title(m.group(2)), []
         else:
             lines.append(line)
     if "\n".join(lines).strip():
@@ -84,6 +140,8 @@ def sectionize(md: str, min_chars: int = 200, max_chars: int = 3500) -> list[dic
     merged: list[tuple[str, str]] = []
     for t, ls in raw:
         body = "\n".join(ls).strip()
+        if is_navigation(t, body):
+            continue
         if merged and len(body) < min_chars:
             pt, pb = merged[-1]
             merged[-1] = (pt, f"{pb}\n\n{t}\n{body}".strip())
@@ -104,7 +162,7 @@ def sectionize(md: str, min_chars: int = 200, max_chars: int = 3500) -> list[dic
         if part:
             out.append((f"{t} (part {n})" if n > 1 else t, "\n\n".join(part)))
 
-    return [{"title": t, "text": b} for t, b in out if len(b) >= 40]
+    return [{"title": t, "text": b} for t, b in out if len(b) >= 120]
 
 
 # ---------------------------------------------------------------------------------------------------------

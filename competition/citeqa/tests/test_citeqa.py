@@ -333,3 +333,40 @@ def test_merge_matches_by_text_and_drops_flat_groups(tmp_path):
     got = [json.loads(x) for x in out.read_text().splitlines()]
     assert len(got) == 1 and got[0]["id"] == "a"
     assert got[0]["rewards"] == [1.0 + 1.0 * grpo_data.WC_WEIGHT, 0.5 + 0.0 * grpo_data.WC_WEIGHT]
+
+
+def test_cleaning_strips_heading_noise_escapes_and_navigation():
+    md = (
+        "## Navigation\n- index\n- modules |\n- next |\n\n"
+        "## Installing crictl Heading self-link\n" + "Download the archive for your platform. " * 10 + "\n\n"
+        "## Mapping Operators ¶\nUse operator.\\_\\_matmul\\_\\_ for `a @ b`. " + "More text here. " * 15 + "\n\n"
+        "## Menu\n- Home\n- Topics\n- Heat\n- Prevention\n"
+    )
+    secs = common.sectionize(common.clean_markdown(md))
+    assert [s["title"] for s in secs] == ["Installing crictl", "Mapping Operators"]
+    assert "operator.__matmul__" in secs[1]["text"]
+
+
+def test_table_of_contents_run_is_navigation():
+    toc = "27.4.1. ANALYZE Progress Reporting27.4.2. CLUSTER Progress Reporting27.4.3. COPY Progress Reporting"
+    assert common.is_navigation("Introduction", toc)
+    assert not common.is_navigation("Restart policy", "A Pod restarts its containers when they fail. " * 10)
+
+
+def test_generator_drops_valid_quote_that_does_not_hold_the_answer(monkeypatch):
+    def answer(provider, messages, temperature=0.7, max_tokens=800):
+        if "Write a question" in messages[-1]["content"]:
+            return Q_OK
+        sid = next(s["id"] for s in ctx["secs"] if "default value" in s["text"])
+        return f'The default is Always [{sid}: "The spec of a Pod has a restartPolicy field"].'
+
+    ctx = {}
+    orig = make_items.make_context
+
+    def spy(*a, **k):
+        ctx["secs"], gold = orig(*a, **k)
+        return ctx["secs"], gold
+
+    monkeypatch.setattr(make_items, "chat", answer)
+    monkeypatch.setattr(make_items, "make_context", spy)
+    assert make_items.item_for(_doc(), 2, True, 0, "nebius", ["nebius"]) is None

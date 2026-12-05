@@ -33,6 +33,8 @@ from llm_api import load_env  # noqa: E402
 API = "https://api.firecrawl.dev/v2"
 HERE = Path(__file__).parent
 
+cache_dir = Path("data/citeqa/raw")
+
 
 def fc(path: str, body: dict, retries: int = 4) -> dict:
     key = os.environ["FIRECRAWL_API_KEY"]
@@ -62,14 +64,28 @@ def discover(src: dict) -> list[str]:
             xml = r.read().decode()
         urls = re.findall(r"<loc>([^<]+)</loc>", xml)
     else:
-        res = fc("map", {"url": src["seed"], "limit": 5000, "includeSubdomains": False})
+        res = cached(
+            f"map-{src['name']}", lambda: fc("map", {"url": src["seed"], "limit": 5000, "includeSubdomains": False})
+        )
         links = res.get("links") or res.get("data", {}).get("links") or []
         urls = [x["url"] if isinstance(x, dict) else x for x in links]
     return sorted({u for u in urls if inc.match(u)})
 
 
+def cached(name: str, fetch) -> dict:
+    """Return the cached Firecrawl reply for `name`, calling `fetch` only on a miss: re-sectioning costs no credits."""
+    path = cache_dir / f"{name}.json"
+    if path.exists():
+        return json.loads(path.read_text())
+    res = fetch()
+    path.write_text(json.dumps(res))
+    return res
+
+
 def scrape(url: str) -> dict | None:
-    res = fc("scrape", {"url": url, "formats": ["markdown"], "onlyMainContent": True})
+    res = cached(
+        sha256(url)[:20], lambda: fc("scrape", {"url": url, "formats": ["markdown"], "onlyMainContent": True})
+    )
     data = res.get("data") or {}
     md = data.get("markdown") or ""
     meta = data.get("metadata") or {}
@@ -95,10 +111,15 @@ def main() -> None:
     ap.add_argument("--sources", default=str(HERE / "sources.yaml"))
     ap.add_argument("--out", default="data/citeqa/docs.jsonl")
     ap.add_argument("--workers", type=int, default=8)
-    ap.add_argument("--oversample", type=float, default=1.6, help="scrape this many x `take`; some pages fail filters")
+    ap.add_argument("--oversample", type=float, default=1.3, help="scrape this many x `take`; some pages fail filters")
+    ap.add_argument("--max-per-source", type=int, default=0, help="cap documents per source (a cheap trial run)")
+    ap.add_argument("--cache", default="data/citeqa/raw", help="raw Firecrawl replies, reused on every rerun")
     ap.add_argument("--only", nargs="*", help="limit to these source names")
     args = ap.parse_args()
     load_env()
+    global cache_dir
+    cache_dir = Path(args.cache)
+    cache_dir.mkdir(parents=True, exist_ok=True)
     cfg = yaml.safe_load(Path(args.sources).read_text())
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -113,6 +134,8 @@ def main() -> None:
             continue
         # fresh_pool is drawn from the same sources, so oversample to cover it too
         take = src["take"] + -(-cfg["fresh_pool"] * src["take"] // sum(s["take"] for s in cfg["sources"]))
+        if args.max_per_source:
+            take = min(take, args.max_per_source)
         done = have.get(src["name"], set())
         if len(done) >= take:
             print(f"{src['name']}: {len(done)} docs already, skip")
@@ -120,35 +143,40 @@ def main() -> None:
         urls = discover(src)
         rng_src = random.Random(f"{cfg['seed']}-{src['name']}")
         rng_src.shuffle(urls)
-        todo = [u for u in urls if u not in done][: int((take - len(done)) * args.oversample)]
-        print(f"{src['name']}: {len(urls)} candidates, scraping {len(todo)} for {take - len(done)} more")
+        queue = [u for u in urls if u not in done]
+        budget = int((take - len(done)) * args.oversample) + 1
+        print(f"{src['name']}: {len(urls)} candidates, need {take - len(done)}, at most {budget} scrapes")
         got = len(done)
         with ThreadPoolExecutor(args.workers) as ex, out.open("a") as f:
-            futs = {ex.submit(scrape, u): u for u in todo}
-            for fut in as_completed(futs):
-                u = futs[fut]
-                try:
-                    doc = fut.result()
-                except Exception as e:  # noqa: BLE001
-                    print(f"  fail {u}: {e}", file=sys.stderr)
-                    continue
-                if doc is None or got >= take:
-                    continue
-                body = "\n".join(s["text"] for s in doc["sections"])
-                row = {
-                    "doc_id": f"{src['name']}-{sha256(u)[:10]}",
-                    "source": src["name"],
-                    "url": u,
-                    "license": src["license"],
-                    "license_url": src["license_url"],
-                    "title": doc["title"],
-                    "scraped_at": datetime.now(UTC).isoformat(timespec="seconds"),
-                    "sha256": sha256(body),
-                    "sections": doc["sections"],
-                }
-                f.write(json.dumps(row, ensure_ascii=False) + "\n")
-                f.flush()
-                got += 1
+            # waves sized to what is still missing, so a source that yields well costs no extra scrapes
+            while got < take and queue and budget > 0:
+                wave = queue[: min(budget, take - got)]
+                queue, budget = queue[len(wave) :], budget - len(wave)
+                futs = {ex.submit(scrape, u): u for u in wave}
+                for fut in as_completed(futs):
+                    u = futs[fut]
+                    try:
+                        doc = fut.result()
+                    except Exception as e:  # noqa: BLE001
+                        print(f"  fail {u}: {e}", file=sys.stderr)
+                        continue
+                    if doc is None or got >= take:
+                        continue
+                    body = "\n".join(s["text"] for s in doc["sections"])
+                    row = {
+                        "doc_id": f"{src['name']}-{sha256(u)[:10]}",
+                        "source": src["name"],
+                        "url": u,
+                        "license": src["license"],
+                        "license_url": src["license_url"],
+                        "title": doc["title"],
+                        "scraped_at": datetime.now(UTC).isoformat(timespec="seconds"),
+                        "sha256": sha256(body),
+                        "sections": doc["sections"],
+                    }
+                    f.write(json.dumps(row, ensure_ascii=False) + "\n")
+                    f.flush()
+                    got += 1
         print(f"{src['name']}: {got}/{take}")
 
 

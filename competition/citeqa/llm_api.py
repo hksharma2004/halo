@@ -13,25 +13,32 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections import Counter
 from pathlib import Path
 
 PROVIDERS = {
-    # name: (key var, base-url var, default base url, model var, default model)
+    # name: (key var, base-url var, default base url, model var, default model, request extras)
+    # Reasoning stays off: the tasks are extractive, and hidden reasoning tokens are billed.
     "nebius": (
         "NEBIUS_API_KEY",
         "NEBIUS_BASE_URL",
         "https://api.tokenfactory.nebius.com/v1",
         "NEBIUS_MODEL",
-        "Qwen/Qwen3-235B-A22B-Instruct-2507",
+        "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+        {"reasoning_effort": "none"},
     ),
     "openrouter": (
         "OPENROUTER_API_KEY",
         "OPENROUTER_BASE_URL",
         "https://openrouter.ai/api/v1",
         "OPENROUTER_MODEL",
-        "deepseek/deepseek-chat-v3.1",
+        "z-ai/glm-5.3-flash",
+        {"reasoning": {"enabled": False}},
     ),
 }
+
+# Tokens billed so far in this process, per provider: {"nebius": Counter(prompt=..., completion=...)}.
+usage: dict[str, Counter] = {name: Counter() for name in PROVIDERS}
 
 
 def load_env(path: str = ".env") -> None:
@@ -46,7 +53,7 @@ def load_env(path: str = ".env") -> None:
 
 
 def model_name(provider: str) -> str:
-    _, _, _, model_var, default = PROVIDERS[provider]
+    _, _, _, model_var, default, _ = PROVIDERS[provider]
     return os.environ.get(model_var, default)
 
 
@@ -54,12 +61,18 @@ def chat(
     provider: str, messages: list[dict], temperature: float = 0.7, max_tokens: int = 800, retries: int = 5
 ) -> str:
     """Return the assistant text of one chat completion; raises after `retries` failed attempts."""
-    key_var, url_var, default_url, _, _ = PROVIDERS[provider]
+    key_var, url_var, default_url, _, _, extras = PROVIDERS[provider]
     key = os.environ.get(key_var)
     if not key:
         raise RuntimeError(f"{key_var} is not set: put it in .env or the environment to use provider {provider!r}")
     base = os.environ.get(url_var, default_url).rstrip("/")
-    body = {"model": model_name(provider), "messages": messages, "temperature": temperature, "max_tokens": max_tokens}
+    body = {
+        "model": model_name(provider),
+        "messages": messages,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        **extras,
+    }
     req = urllib.request.Request(
         f"{base}/chat/completions",
         data=json.dumps(body).encode(),
@@ -68,7 +81,10 @@ def chat(
     for attempt in range(retries):
         try:
             with urllib.request.urlopen(req, timeout=180) as r:
-                choices = json.load(r).get("choices") or []
+                reply = json.load(r)
+            u = reply.get("usage") or {}
+            usage[provider].update(prompt=u.get("prompt_tokens", 0), completion=u.get("completion_tokens", 0))
+            choices = reply.get("choices") or []
             if choices:
                 return choices[0]["message"].get("content") or ""
             raise RuntimeError("reply carried no choices")

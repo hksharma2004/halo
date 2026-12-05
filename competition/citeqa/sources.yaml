@@ -16,7 +16,7 @@ sources:
     discover: sitemap
     seed: https://kubernetes.io/en/sitemap.xml
     include: '^https://kubernetes\.io/docs/(concepts|tasks)/[^#?]+/$'
-    take: 60
+    take: 70
 
   - name: postgresql
     license: PostgreSQL
@@ -32,7 +32,7 @@ sources:
     discover: sitemap
     seed: https://docs.djangoproject.com/sitemap-en.xml
     include: '^https://docs\.djangoproject\.com/en/5\.2/(topics|howto|ref)/[^#?]+/$'
-    take: 35
+    take: 45
 
   - name: python-docs
     license: PSF-2.0
@@ -40,15 +40,7 @@ sources:
     discover: map
     seed: https://docs.python.org/3/library/
     include: '^https://docs\.python\.org/3/library/[a-z0-9_.]+\.html$'
-    take: 40
-
-  - name: rust-book
-    license: MIT OR Apache-2.0
-    license_url: https://github.com/rust-lang/book/blob/main/LICENSE-MIT
-    discover: map
-    seed: https://doc.rust-lang.org/book/
-    include: '^https://doc\.rust-lang\.org/book/ch\d\d-\d\d-[a-z0-9-]+\.html$'
-    take: 25
+    take: 45
 
   - name: ftc-consumer
     license: Public-Domain-US-Gov
