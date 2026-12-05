@@ -11,11 +11,17 @@ update this file in the same commit as the manifest, and state no number here th
 - Reference row (optimization tracks): <!-- the row ID, the same value as extra.reference_row in submission.yaml -->
 - Best-use tracks: modal, nebius, openrouter, firecrawl, lovable, white-circle, baseten
 - Team lead: @hksharma2004
-- Branch of the public fork that holds the final code: <!-- for example work -->
+- Branch of the public fork that holds the final code: work
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+Qwen3-4B-Instruct-2507 is post-trained with Halo to answer only from the document sections it is given. Every
+claim ends with a verbatim quote (`[S3: "exact span"]`), and when no section holds the answer the model replies
+exactly `Not found in the provided documents.` A string match checks every quote, so the data filter and the
+reward are both a plain verifier. Training is LoRA SFT on questions written from permissively licensed
+documentation, then offline GRPO on samples from the SFT model. The GRPO reward adds White Circle policies that
+penalize whole-passage quoting, unsupported claims, wrong refusals and padding. All code is in
+`competition/citeqa/`; Halo itself is unchanged.
 
 ## Result
 
@@ -36,7 +42,11 @@ count, model, sequence length, batch size, seed, repeats. Then one line per meas
 
 ## Limits
 
-<!-- Where it does not help, what it costs, what you did not test. -->
+English only, and only on the kinds of documents it was trained on: technical documentation and US public
+health and consumer pages. The context is at most five sections, so retrieval over a large corpus is out of
+scope. The questions are written by models and filtered mechanically. The verifier checks that a quote exists
+and holds the gold answer; whether the claim around it says what the quote says is left to the White Circle
+policies.
 
 ## Acknowledgment
 
