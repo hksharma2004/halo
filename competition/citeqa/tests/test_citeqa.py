@@ -229,6 +229,12 @@ def test_build_datasets_drops_contaminated_rows(tmp_path):
             ]
         )
     )
+    (tmp_path / "train_items_2.jsonl").write_text(
+        json.dumps(item(4, "dtrain", "A clean training question, about something else entirely?"))
+        + "\n"
+        + json.dumps(item(5, "dtrain", "a second pass adds this new question"))
+    )
+    (tmp_path / "grpo_items.jsonl").write_text(json.dumps(item(6, "dtrain", "kept apart for reinforcement learning")))
     (tmp_path / "eval_items.jsonl").write_text(json.dumps(item(9, "deval", shared)))
     (tmp_path / "splits.json").write_text(
         json.dumps({"train": ["dtrain"], "eval": ["deval"], "test": [], "fresh": []})
@@ -254,7 +260,10 @@ def test_build_datasets_drops_contaminated_rows(tmp_path):
         capture_output=True,
     )
     report = json.loads((out / "report.json").read_text())
-    assert report["sft_rows"] == 1 and report["dropped_held_doc"] == 1 and report["dropped_ngram_overlap"] == 1
+    assert report["sft_rows"] == 2 and report["dropped_held_doc"] == 1 and report["dropped_ngram_overlap"] == 1
+    assert report["dropped_duplicate_question"] == 1
+    sft_questions = {json.loads(x)["question"] for x in (out / "citeqa-sft.jsonl").read_text().splitlines()}
+    assert "kept apart for reinforcement learning" not in sft_questions
 
 
 # --- general-ability graders -----------------------------------------------------------------------------

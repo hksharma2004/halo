@@ -87,7 +87,9 @@ def publish(out: Path, user: str) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--items-dir", default="data/citeqa", help="holds {train,eval,test,fresh}_items.jsonl")
+    ap.add_argument(
+        "--items-dir", default="data/citeqa", help="holds train_items*.jsonl and {eval,test,fresh}_items.jsonl"
+    )
     ap.add_argument("--replay", default="data/citeqa/replay.jsonl")
     ap.add_argument("--docs", default="data/citeqa/docs.jsonl")
     ap.add_argument("--splits", default="data/citeqa/splits.json")
@@ -112,7 +114,13 @@ def main() -> None:
 
     stats = Counter()
     sft = []
-    for it in read_jsonl(items_dir / "train_items.jsonl"):
+    seen_questions = set()
+    for it in (it for path in sorted(items_dir.glob("train_items*.jsonl")) for it in read_jsonl(path)):
+        key = " ".join(re.findall(r"[a-z0-9]+", it["question"].lower()))
+        if key in seen_questions:  # passes with other seeds can land on the same question
+            stats["dropped_duplicate_question"] += 1
+            continue
+        seen_questions.add(key)
         if it["doc_id"] in held_docs:
             stats["dropped_held_doc"] += 1
             continue
