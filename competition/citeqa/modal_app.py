@@ -324,7 +324,9 @@ def grpo_score_job(hf_user: str) -> None:
 
 
 @app.local_entrypoint()
-def grpo_data(hf_user: str, items: str = "/mnt/halo/citeqa/train_items.jsonl", limit: int = 600, k: int = 8) -> None:
+def grpo_data(
+    hf_user: str, items: str = "/mnt/halo/citeqa/release/citeqa-grpo-pool.jsonl", limit: int = 600, k: int = 8
+) -> None:
     grpo_sample_job.remote(hf_user, items, limit, k)
     grpo_score_job.remote(hf_user)
 

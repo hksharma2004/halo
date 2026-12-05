@@ -188,7 +188,17 @@ def main() -> None:
         for d in read_jsonl(Path(args.docs))
     ]
 
-    for name, rows in [("citeqa-sft", sft), ("citeqa-docs", docs)]:
+    # the RL pool: train-document items no SFT row asked, so GRPO practises on questions the model has not seen
+    grpo = []
+    for it in read_jsonl(items_dir / "grpo_items.jsonl"):
+        key = " ".join(re.findall(r"[a-z0-9]+", it["question"].lower()))
+        if key in seen_questions or is_meta_question(it["question"]) or it["doc_id"] in held_docs:
+            stats["grpo_dropped"] += 1
+            continue
+        seen_questions.add(key)
+        grpo.append(it)
+
+    for name, rows in [("citeqa-sft", sft), ("citeqa-docs", docs), ("citeqa-grpo-pool", grpo)]:
         (out / f"{name}.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
     for s, rows in eval_rows.items():
         (out / f"citeqa-eval-{s}.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
@@ -199,6 +209,7 @@ def main() -> None:
         "mix_share": {k: v / len(sft) for k, v in mix.items()},
         "eval_rows": {s: len(r) for s, r in eval_rows.items()},
         "docs": len(docs),
+        "grpo_pool": len(grpo),
         **stats,
     }
     (out / "report.json").write_text(json.dumps(report, indent=1))

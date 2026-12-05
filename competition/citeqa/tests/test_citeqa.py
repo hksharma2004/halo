@@ -234,7 +234,11 @@ def test_build_datasets_drops_contaminated_rows(tmp_path):
         + "\n"
         + json.dumps(item(5, "dtrain", "a second pass adds this new question"))
     )
-    (tmp_path / "grpo_items.jsonl").write_text(json.dumps(item(6, "dtrain", "kept apart for reinforcement learning")))
+    (tmp_path / "grpo_items.jsonl").write_text(
+        json.dumps(item(6, "dtrain", "kept apart for reinforcement learning"))
+        + "\n"
+        + json.dumps(item(7, "dtrain", "A second pass adds this NEW question"))
+    )
     (tmp_path / "eval_items.jsonl").write_text(json.dumps(item(9, "deval", shared)))
     (tmp_path / "splits.json").write_text(
         json.dumps({"train": ["dtrain"], "eval": ["deval"], "test": [], "fresh": []})
@@ -264,6 +268,8 @@ def test_build_datasets_drops_contaminated_rows(tmp_path):
     assert report["dropped_duplicate_question"] == 1
     sft_questions = {json.loads(x)["question"] for x in (out / "citeqa-sft.jsonl").read_text().splitlines()}
     assert "kept apart for reinforcement learning" not in sft_questions
+    pool = [json.loads(x)["question"] for x in (out / "citeqa-grpo-pool.jsonl").read_text().splitlines()]
+    assert pool == ["kept apart for reinforcement learning"] and report["grpo_dropped"] == 1
 
 
 # --- general-ability graders -----------------------------------------------------------------------------
