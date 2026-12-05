@@ -38,7 +38,9 @@ count, model, sequence length, batch size, seed, repeats. Then one line per meas
 
 ## What it builds on
 
-<!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
+[DocuSense](https://github.com/hksharma2004/docu-sense) (MIT), the team lead's own earlier project: an MCP
+server that gives an agent the few sections that answer a question, each cited to the exact passage. citeqa
+trains a model to read exactly that kind of input. No code is copied.
 
 ## Limits
 
