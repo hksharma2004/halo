@@ -49,8 +49,13 @@ vllm_image = (
 )
 volume = modal.Volume.from_name("citeqa", create_if_missing=True, version=2)
 hf_secret = modal.Secret.from_name("huggingface-secret")
-# Modal resolves every secret an app names at launch, so the White Circle one is named only for the GRPO scoring run.
-wc_secrets = [modal.Secret.from_name("custom-secret")] if os.environ.get("CITEQA_WHITECIRCLE") else []
+# Modal resolves every secret an app names at launch, so the White Circle one is named only when asked for. The
+# container must see the same functions: there the secret's own WHITECIRCLE_API_KEY stands for the launch flag.
+wc_secrets = (
+    [modal.Secret.from_name("custom-secret")]
+    if os.environ.get("CITEQA_WHITECIRCLE") or os.environ.get("WHITECIRCLE_API_KEY")
+    else []
+)
 app = modal.App("citeqa")
 
 

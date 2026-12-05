@@ -84,7 +84,7 @@ def main() -> None:
     ap.add_argument("--model", required=True)
     ap.add_argument("--revision")
     ap.add_argument("--adapter", help="LoRA adapter directory or Hub id, applied on top of --model")
-    ap.add_argument("--backend", default="vllm", choices=["vllm", "hf"])
+    ap.add_argument("--backend", default="vllm", choices=["vllm", "hf", "server"])
     ap.add_argument("--data", required=True)
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])

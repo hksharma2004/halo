@@ -200,7 +200,7 @@ def main() -> None:
     ap.add_argument("--model", required=True)
     ap.add_argument("--revision")
     ap.add_argument("--adapter")
-    ap.add_argument("--backend", default="vllm", choices=["vllm", "hf"])
+    ap.add_argument("--backend", default="vllm", choices=["vllm", "hf", "server"])
     ap.add_argument("--tasks", nargs="+", default=list(TASKS))
     ap.add_argument("--scale", type=float, default=1.0, help="multiply every subset size (0.1 for a smoke run)")
     ap.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])

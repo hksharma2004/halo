@@ -1,11 +1,16 @@
-"""Batched sampling from a local model with two backends: vLLM (Halo's vLLM image) or transformers (Halo's training image).
+"""Batched sampling with three backends: vLLM in process (Halo's vLLM image), transformers (Halo's training image),
+or a running vLLM server's OpenAI-compatible API (`VLLM_SERVER_URL`).
 
-Both render prompts with the model's own chat template and return the text and the number of generated tokens,
-so every caller (eval, replay, GRPO sampling) sees the same prompts whichever backend runs.
+Each renders prompts with the model's own chat template (the server applies it itself) and returns the text and the
+number of generated tokens, so every caller (eval, replay, GRPO sampling) sees the same prompts whichever backend runs.
 """
 
 from __future__ import annotations
 
+import json
+import os
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 
@@ -100,9 +105,53 @@ class HFBackend:
         return results
 
 
+class ServerBackend:
+    """A vLLM server started apart from this process. `model` is the served name: the base model's, or the
+    `--lora-modules` name of an adapter."""
+
+    def __init__(self, model: str, url: str | None = None, workers: int = 32):
+        self.url = (url or os.environ.get("VLLM_SERVER_URL") or "").rstrip("/")
+        if not self.url:
+            raise SystemExit("set VLLM_SERVER_URL (e.g. http://localhost:8000) for --backend server")
+        self.model = model
+        self.workers = workers
+
+    def _one(self, conv: dict, s: Sampling) -> list[tuple[str, int]]:
+        body = {
+            "model": self.model,
+            "messages": conv["messages"],
+            "temperature": s.temperature,
+            "top_p": s.top_p,
+            "top_k": s.top_k,
+            "max_tokens": s.max_tokens,
+            "seed": s.seed,
+            "n": s.n,
+        }
+        if conv.get("tools"):  # rendered into the prompt; the call comes back as raw <tool_call> text to grade
+            body |= {"tools": conv["tools"], "tool_choice": "none"}
+        req = urllib.request.Request(
+            f"{self.url}/v1/chat/completions",
+            data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=600) as r:
+            res = json.load(r)
+        # vLLM reports completion tokens for the whole request; split evenly across the n choices
+        per_choice = res["usage"]["completion_tokens"] // max(len(res["choices"]), 1)
+        return [(c["message"]["content"] or "", per_choice) for c in res["choices"]]
+
+    def generate(self, conversations: list[dict], s: Sampling) -> list[list[tuple[str, int]]]:
+        with ThreadPoolExecutor(self.workers) as ex:
+            return list(ex.map(lambda c: self._one(c, s), conversations))
+
+
 def build_backend(name: str, model: str, revision: str | None, adapter: str | None, max_model_len: int = 8192):
     if name == "vllm":
         return VLLMBackend(model, revision, adapter, max_model_len)
     if name == "hf":
         return HFBackend(model, revision, adapter)
-    raise ValueError(f"unknown backend {name!r}: use vllm or hf")
+    if name == "server":
+        if revision or adapter:
+            raise SystemExit("--backend server serves what the server was launched with: drop --revision/--adapter")
+        return ServerBackend(model)
+    raise ValueError(f"unknown backend {name!r}: use vllm, hf or server")

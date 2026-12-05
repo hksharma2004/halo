@@ -126,7 +126,7 @@ def main() -> None:
     s.add_argument("--model", required=True)
     s.add_argument("--revision")
     s.add_argument("--adapter")
-    s.add_argument("--backend", default="vllm", choices=["vllm", "hf"])
+    s.add_argument("--backend", default="vllm", choices=["vllm", "hf", "server"])
     s.add_argument("--items", required=True)
     s.add_argument("--limit", type=int, default=0)
     s.add_argument("--k", type=int, default=8)

@@ -9,6 +9,8 @@ import json
 import random
 import subprocess
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -18,6 +20,7 @@ sys.path.insert(0, str(ROOT))
 
 import common  # noqa: E402
 import general  # noqa: E402
+import generation  # noqa: E402
 import grpo_data  # noqa: E402
 import ifeval_checks  # noqa: E402
 import make_items  # noqa: E402
@@ -378,3 +381,43 @@ def test_generator_drops_valid_quote_that_does_not_hold_the_answer(monkeypatch):
     monkeypatch.setattr(make_items, "chat", answer)
     monkeypatch.setattr(make_items, "make_context", spy)
     assert make_items.item_for(_doc(), 2, True, 0, "nebius", ["nebius"]) is None
+
+
+def test_server_backend_sends_sampling_and_tools_and_reads_choices(monkeypatch):
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            seen.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+            body = json.dumps(
+                {
+                    "choices": [{"message": {"content": "a"}}, {"message": {"content": None}}],
+                    "usage": {"completion_tokens": 10},
+                }
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("VLLM_SERVER_URL", f"http://127.0.0.1:{server.server_port}/")
+    try:
+        backend = generation.build_backend("server", "citeqa", None, None)
+        convs = [{"messages": [{"role": "user", "content": "q"}]}, {"messages": [], "tools": [{"name": "f"}]}]
+        out = backend.generate(convs, generation.Sampling(seed=2, n=2, max_tokens=64))
+    finally:
+        server.shutdown()
+    assert out == [[("a", 5), ("", 5)], [("a", 5), ("", 5)]]
+    bodies = sorted((b for _, b in seen), key=lambda b: "tools" in b)
+    assert all(path == "/v1/chat/completions" for path, _ in seen)
+    assert (
+        bodies[0]["model"] == "citeqa" and bodies[0]["seed"] == 2 and bodies[0]["n"] == 2 and bodies[0]["top_k"] == 20
+    )
+    assert "tools" not in bodies[0] and bodies[1]["tool_choice"] == "none"
+    with pytest.raises(SystemExit):
+        generation.build_backend("server", "citeqa", "rev", None)
