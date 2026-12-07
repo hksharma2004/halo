@@ -356,19 +356,38 @@ def grpo_sample_job(model: str, items: str, limit: int, k: int, round_tag: str) 
     timeout=6 * 3600,
 )
 def grpo_score_job(hf_user: str, round_tag: str, arms: str) -> None:
-    """No GPU: White Circle scoring, then one dataset per arm with the verifier rewards merged in."""
+    """No GPU: White Circle scoring, then one dataset per arm with the verifier rewards merged in.
+
+    The project's rate limit turns completions away with a 200 that Halo cannot retry, so each pass scores what
+    the passes before it left, until nothing is left or a pass scores nothing.
+    """
     from datasets import Dataset  # noqa: PLC0415
 
-    rows, scored = _grpo_rows(round_tag, "rows"), _grpo_rows(round_tag, "wc")
-    _run(
-        ["halo", "run", "score-offline-grpo", "/citeqa/configs/whitecircle-score.yaml"]
-        + ["--input", rows, "--output", scored],
-        cwd="/workspace",
-    )
+    rows, pending, passes = _grpo_rows(round_tag, "rows"), _grpo_rows(round_tag, "rows"), []
+    for n in range(1, 5):
+        scored = _grpo_rows(round_tag, f"wc-{n}")
+        _run(
+            ["halo", "run", "score-offline-grpo", "/citeqa/configs/whitecircle-score.yaml"]
+            + ["--input", pending, "--output", scored],
+            cwd="/workspace",
+        )
+        if not Path(scored).read_text().strip():
+            raise RuntimeError(f"White Circle pass {n} scored nothing: check the project's rate limit and quota")
+        passes.append(scored)
+        pending = _grpo_rows(round_tag, f"left-{n}")
+        left = subprocess.run(
+            ["python", "/citeqa/grpo_data.py", "pending", "--rows", rows, "--scored", *passes, "--out", pending],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        print(left, flush=True)
+        if json.loads(left)["unscored_completions"] == 0:
+            break
     for arm in arms.split(","):
         merged = _grpo_rows(round_tag, arm)
         _run(
-            ["python", "/citeqa/grpo_data.py", "merge", "--rows", rows, "--scored", scored]
+            ["python", "/citeqa/grpo_data.py", "merge", "--rows", rows, "--scored", *passes]
             + ["--wc-weight", str(ARMS[arm]), "--out", merged]
         )
         Dataset.from_json(merged).push_to_hub(f"{hf_user}/citeqa-grpo-{round_tag}-{arm}", private=True)

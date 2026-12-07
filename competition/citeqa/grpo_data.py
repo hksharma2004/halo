@@ -3,10 +3,12 @@ White Circle policy score that `halo run score-offline-grpo` writes.
 
     # 1. in the vLLM image: K completions per prompt, verifier reward attached
     python competition/citeqa/grpo_data.py sample --model <sft model> --items train_items.jsonl --out rows.jsonl
-    # 2. in the training image: White Circle score (rewards = the policy term only)
+    # 2. in the training image: White Circle score (rewards = the policy term only); a completion the rate limit
+    #    turned away is dropped, so `pending` writes what is left and the next pass scores only that
     halo run score-offline-grpo competition/citeqa/configs/whitecircle-score.yaml --input rows.jsonl --output wc.jsonl
+    python competition/citeqa/grpo_data.py pending --rows rows.jsonl --scored wc.jsonl --out left.jsonl
     # 3. anywhere: final reward = verifier + --wc-weight x White Circle; groups with no spread are dropped
-    python competition/citeqa/grpo_data.py merge --rows rows.jsonl --scored wc.jsonl --wc-weight 0.5 --out grpo.jsonl
+    python competition/citeqa/grpo_data.py merge --rows rows.jsonl --scored wc.jsonl wc-2.jsonl --wc-weight 0.5 --out grpo.jsonl
 
 Verifier reward in [0, 1]: an unanswerable item earns 1 for the exact refusal; an answerable one earns
 0.5 x the share of valid citations + 0.2 x claim coverage + 0.3 x gold-answer recall (capped at the eval's bar),
@@ -75,13 +77,47 @@ def cmd_sample(args) -> None:
             )
 
 
+def _scored_groups(paths: list[str]) -> list[dict]:
+    """White Circle output rows of every pass, one group per prompt: a completion resent in a later pass joins
+    the group the earlier pass started."""
+    groups: dict[str, dict] = {}
+    for path in paths:
+        for s in read_jsonl(path):
+            key = s.get("id") or json.dumps(s["prompt"])
+            g = groups.setdefault(key, {"id": s.get("id"), "prompt": s["prompt"], "completions": [], "rewards": []})
+            g["completions"] += s["completions"]
+            g["rewards"] += s["rewards"]
+    return list(groups.values())
+
+
+def cmd_pending(args) -> None:
+    """Rows holding only the completions no pass has scored yet, for the next White Circle pass."""
+    done = {
+        (g["id"] or json.dumps(g["prompt"]), c[0]["content"])
+        for g in _scored_groups(args.scored)
+        for c in g["completions"]
+    }
+    left = 0
+    with Path(args.out).open("w") as f:
+        for r in read_jsonl(args.rows):
+            key = r["id"] or json.dumps(r["prompt"])
+            keep = [i for i, c in enumerate(r["completions"]) if (key, c[0]["content"]) not in done]
+            if not keep:
+                continue
+            row = {**r, "completions": [r["completions"][i] for i in keep]}
+            row["verifier_rewards"] = [r["verifier_rewards"][i] for i in keep]
+            f.write(json.dumps(row) + "\n")
+            left += len(keep)
+    print(json.dumps({"unscored_completions": left}))
+
+
 def cmd_merge(args) -> None:
     rows = {r["id"]: r for r in read_jsonl(args.rows)}
     by_prompt = {json.dumps(r["prompt"]): r for r in rows.values()}
     kept = dropped_flat = dropped_unmatched = 0
     with Path(args.out).open("w") as f:
-        for s in read_jsonl(args.scored):
-            src = rows.get(s.get("id")) or by_prompt.get(json.dumps(s["prompt"]))
+        for s in _scored_groups(args.scored):
+            src = rows.get(s["id"]) or by_prompt.get(json.dumps(s["prompt"]))
             if src is None:
                 dropped_unmatched += 1
                 continue
@@ -128,13 +164,17 @@ def main() -> None:
     s.add_argument("--max-tokens", type=int, default=640)
     s.add_argument("--seed", type=int, default=7)
     s.add_argument("--out", required=True)
+    pend = sub.add_parser("pending")
+    pend.add_argument("--rows", required=True)
+    pend.add_argument("--scored", nargs="+", required=True, help="score-offline-grpo output of every pass so far")
+    pend.add_argument("--out", required=True)
     m = sub.add_parser("merge")
     m.add_argument("--rows", required=True)
-    m.add_argument("--scored", required=True)
+    m.add_argument("--scored", nargs="+", required=True, help="score-offline-grpo output of every pass")
     m.add_argument("--wc-weight", type=float, default=0.5, help="0 keeps the verifier reward alone")
     m.add_argument("--out", required=True)
     args = ap.parse_args()
-    {"sample": cmd_sample, "merge": cmd_merge}[args.cmd](args)
+    {"sample": cmd_sample, "pending": cmd_pending, "merge": cmd_merge}[args.cmd](args)
 
 
 if __name__ == "__main__":

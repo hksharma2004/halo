@@ -350,7 +350,7 @@ def test_merge_matches_by_text_and_drops_flat_groups(tmp_path):
     (tmp_path / "wc.jsonl").write_text("\n".join(map(json.dumps, scored)))
     for weight in (0.5, 0.0):  # arm D, then arm C: the White Circle term weighted, then left out
         out = tmp_path / f"grpo-{weight}.jsonl"
-        args = {"rows": tmp_path / "rows.jsonl", "scored": tmp_path / "wc.jsonl", "out": out, "wc_weight": weight}
+        args = {"rows": tmp_path / "rows.jsonl", "scored": [tmp_path / "wc.jsonl"], "out": out, "wc_weight": weight}
         grpo_data.cmd_merge(type("A", (), args))
         got = common.read_jsonl(out)
         assert len(got) == 1 and got[0]["id"] == "a"
@@ -520,3 +520,34 @@ def test_bfcl_schema_keeps_a_parameter_named_type():
         "properties": {"type": {"type": "string"}, "year": {"type": "number"}},
         "required": ["type"],
     }
+
+
+def test_a_completion_the_rate_limit_dropped_is_rescored_and_joins_its_group(tmp_path):
+    comps = [[{"role": "assistant", "content": t}] for t in ("r1", "r2", "r3")]
+    rows = [
+        {
+            "id": "a",
+            "prompt": [{"role": "user", "content": "q"}],
+            "completions": comps,
+            "verifier_rewards": [1.0, 0.0, 0.5],
+        }
+    ]
+    (tmp_path / "rows.jsonl").write_text(json.dumps(rows[0]) + "\n")
+    first = {"id": "a", "prompt": rows[0]["prompt"], "completions": [comps[0], comps[2]], "rewards": [1.0, 0.0]}
+    (tmp_path / "wc-1.jsonl").write_text(json.dumps(first) + "\n")
+
+    left = tmp_path / "left.jsonl"
+    grpo_data.cmd_pending(
+        type("A", (), {"rows": tmp_path / "rows.jsonl", "scored": [tmp_path / "wc-1.jsonl"], "out": left})
+    )
+    assert [(r["completions"], r["verifier_rewards"]) for r in common.read_jsonl(left)] == [([comps[1]], [0.0])]
+
+    second = {"id": "a", "prompt": rows[0]["prompt"], "completions": [comps[1]], "rewards": [1.0]}
+    (tmp_path / "wc-2.jsonl").write_text(json.dumps(second) + "\n")
+    out = tmp_path / "grpo.jsonl"
+    scored = [tmp_path / "wc-1.jsonl", tmp_path / "wc-2.jsonl"]
+    grpo_data.cmd_merge(
+        type("A", (), {"rows": tmp_path / "rows.jsonl", "scored": scored, "out": out, "wc_weight": 0.5})
+    )
+    (got,) = common.read_jsonl(out)
+    assert got["completions"] == [comps[0], comps[2], comps[1]] and got["rewards"] == [1.5, 0.5, 0.5]
