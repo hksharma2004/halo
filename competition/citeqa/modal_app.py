@@ -96,6 +96,27 @@ def _push(folder: str, repo: str) -> None:
     api.upload_folder(folder_path=folder, repo_id=repo, ignore_patterns=["checkpoint-*", "*.pt", "optimizer*"])
 
 
+def _final_adapter(out: str) -> str:
+    """The adapter a run ended with: Halo writes it to the last checkpoint-<step>/, not to the output dir."""
+    if Path(out, "adapter_config.json").exists():
+        return out
+    steps = [d for d in Path(out).glob("checkpoint-*") if (d / "adapter_config.json").exists()]
+    if not steps:
+        raise FileNotFoundError(f"no adapter_config.json in {out} or any checkpoint-* under it")
+    return str(max(steps, key=lambda d: int(d.name.split("-")[1])))
+
+
+def _finish(out: str, name: str, hf_user: str) -> None:
+    """Merge a run's final adapter into its base and push both, privately, as <name>-lora and <name>."""
+    adapter, merged = _final_adapter(out), f"/mnt/halo/checkpoints/{name}"
+    _run(
+        ["python", "scripts/after_training/merge_peft_adapters.py", "--adapter_dir", adapter, "--output_dir", merged],
+        cwd="/workspace",
+    )
+    _push(adapter, f"{hf_user}/{name}-lora")
+    _push(merged, f"{hf_user}/{name}")
+
+
 # ---------------------------------------------------------------------------------------------------------
 # Setup
 # ---------------------------------------------------------------------------------------------------------
@@ -288,14 +309,21 @@ def sft_job(hf_user: str, smoke: bool) -> None:
     extra = ["--max_steps=10", "--save_strategy=no", "--eval_strategy=no"] if smoke else []
     _run(["python", "scripts/training/sft.py", cfg, f"--output_dir={out}", *extra], cwd="/workspace")
     if not smoke:
-        merged = "/mnt/halo/checkpoints/citeqa-sft-merged"
-        _run(
-            ["python", "scripts/after_training/merge_peft_adapters.py", "--adapter_dir", out, "--output_dir", merged],
-            cwd="/workspace",
-        )
-        _push(out, f"{hf_user}/citeqa-qwen3-4b-sft-lora")
-        _push(merged, f"{hf_user}/citeqa-qwen3-4b-sft")
+        _finish(out, "citeqa-qwen3-4b-sft", hf_user)
     volume.commit()
+
+
+@app.function(image=train_image, volumes={"/mnt/halo": volume}, secrets=[hf_secret], memory=65536, timeout=3600)
+def finish_job(out: str, name: str, hf_user: str) -> None:
+    """No GPU: merge and push a finished run again, when only that step failed."""
+    _prepare()
+    _finish(out, name, hf_user)
+    volume.commit()
+
+
+@app.local_entrypoint()
+def finish(out: str, name: str, hf_user: str) -> None:
+    finish_job.remote(out, name, hf_user)
 
 
 @app.local_entrypoint()
@@ -371,13 +399,7 @@ def grpo_job(hf_user: str, base_model: str, round_tag: str, arm: str, smoke: boo
     extra = ["--max_steps=10", "--save_strategy=no"] if smoke else []
     _run(["python", "scripts/training/grpo/offline.py", cfg, f"--output_dir={out}", *extra], cwd="/workspace")
     if not smoke:
-        merged = f"/mnt/halo/checkpoints/{name}"
-        _run(
-            ["python", "scripts/after_training/merge_peft_adapters.py", "--adapter_dir", out, "--output_dir", merged],
-            cwd="/workspace",
-        )
-        _push(out, f"{hf_user}/{name}-lora")
-        _push(merged, f"{hf_user}/{name}")
+        _finish(out, name, hf_user)
     volume.commit()
 
 
