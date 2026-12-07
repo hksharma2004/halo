@@ -171,7 +171,7 @@ def main() -> None:
     s.add_argument("--out", required=True)
     pend = sub.add_parser("pending")
     pend.add_argument("--rows", required=True)
-    pend.add_argument("--scored", nargs="+", required=True, help="score-offline-grpo output of every pass so far")
+    pend.add_argument("--scored", nargs="*", default=[], help="White Circle output of every pass so far, if any")
     pend.add_argument("--out", required=True)
     m = sub.add_parser("merge")
     m.add_argument("--rows", required=True)

@@ -350,7 +350,13 @@ def test_merge_matches_by_text_and_drops_flat_groups(tmp_path):
     (tmp_path / "wc.jsonl").write_text("\n".join(map(json.dumps, scored)))
     for weight in (0.5, 0.0):  # arm D, then arm C: the White Circle term weighted, then left out
         out = tmp_path / f"grpo-{weight}.jsonl"
-        args = {"rows": tmp_path / "rows.jsonl", "scored": [tmp_path / "wc.jsonl"], "out": out, "wc_weight": weight, "min_spread": grpo_data.MIN_SPREAD}
+        args = {
+            "rows": tmp_path / "rows.jsonl",
+            "scored": [tmp_path / "wc.jsonl"],
+            "out": out,
+            "wc_weight": weight,
+            "min_spread": grpo_data.MIN_SPREAD,
+        }
         grpo_data.cmd_merge(type("A", (), args))
         got = common.read_jsonl(out)
         assert len(got) == 1 and got[0]["id"] == "a"
@@ -547,7 +553,35 @@ def test_a_completion_the_rate_limit_dropped_is_rescored_and_joins_its_group(tmp
     out = tmp_path / "grpo.jsonl"
     scored = [tmp_path / "wc-1.jsonl", tmp_path / "wc-2.jsonl"]
     grpo_data.cmd_merge(
-        type("A", (), {"rows": tmp_path / "rows.jsonl", "scored": scored, "out": out, "wc_weight": 0.5, "min_spread": grpo_data.MIN_SPREAD})
+        type(
+            "A",
+            (),
+            {
+                "rows": tmp_path / "rows.jsonl",
+                "scored": scored,
+                "out": out,
+                "wc_weight": 0.5,
+                "min_spread": grpo_data.MIN_SPREAD,
+            },
+        )
     )
     (got,) = common.read_jsonl(out)
     assert got["completions"] == [comps[0], comps[2], comps[1]] and got["rewards"] == [1.5, 0.5, 0.5]
+
+
+def test_a_round_with_no_scoring_pass_yet_leaves_every_completion_pending(tmp_path, capsys, monkeypatch):
+    comps = [[{"role": "assistant", "content": t}] for t in ("r1", "r2")]
+    row = {
+        "id": "a",
+        "prompt": [{"role": "user", "content": "q"}],
+        "completions": comps,
+        "verifier_rewards": [1.0, 0.0],
+    }
+    (tmp_path / "rows.jsonl").write_text(json.dumps(row) + "\n")
+    left = tmp_path / "left.jsonl"
+    # the job's command line for a fresh round: no --scored file follows the flag
+    argv = ["grpo_data.py", "pending", "--rows", str(tmp_path / "rows.jsonl"), "--scored", "--out", str(left)]
+    monkeypatch.setattr("sys.argv", argv)
+    grpo_data.main()
+    assert common.read_jsonl(left) == [row]
+    assert json.loads(capsys.readouterr().out) == {"unscored_completions": 2}
