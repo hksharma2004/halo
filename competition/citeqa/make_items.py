@@ -49,6 +49,7 @@ from common import (  # noqa: E402
 from llm_api import chat, load_env, model_name, usage  # noqa: E402
 
 K_SECTIONS = 5  # sections shown per item
+HARD_K_SECTIONS = 7  # --hard: more close distractors per item, inside the same context budget
 MAX_CONTEXT_CHARS = 14_000
 UNANSWERABLE_SHARE = 0.20
 SPAN_ANSWER_BAR = 0.5
@@ -92,6 +93,16 @@ STYLES = [
     "is phrased the way a user with a practical problem would ask it",
 ]
 
+# --hard: questions whose answer joins two details of the section or turns on an exception, the kind a reader
+# answers wrongly from a skim or from a neighbouring section on the same subject
+HARD_STYLES = [
+    "needs two separate details of the section joined together (for example a condition and its consequence)",
+    "asks about an exception, edge case, or what does NOT apply, stated in the section",
+    "asks for a specific number, default, or limit together with the unit or the condition it holds under",
+    "asks how two options, modes, or versions described in the section differ on one specific point",
+    "is phrased as a practical problem whose fix is a specific step or setting the section states",
+]
+
 ANSWER_PROMPT_SUFFIX = """
 
 Write the answer now. Answer in 1-3 sentences. After each claim put a citation [S<n>: "<exact span>"] whose span is
@@ -106,12 +117,14 @@ Can the question be answered from these sections? A partial or related mention d
 fact asked for must be stated. Reply with one word: YES or NO."""
 
 
-def make_context(doc_sections: list[dict], gold_idx: int, question: str, answerable: bool, rng: random.Random):
+def make_context(
+    doc_sections: list[dict], gold_idx: int, question: str, answerable: bool, rng: random.Random, k: int = K_SECTIONS
+):
     ranked = [i for i in rank_sections(question, doc_sections) if i != gold_idx]
     picked = [gold_idx] if answerable else []
     total = len(doc_sections[gold_idx]["text"]) if answerable else 0
     for i in ranked:
-        if len(picked) >= K_SECTIONS:
+        if len(picked) >= k:
             break
         n = len(doc_sections[i]["text"])
         if total + n > MAX_CONTEXT_CHARS:
@@ -127,8 +140,11 @@ def make_context(doc_sections: list[dict], gold_idx: int, question: str, answera
     return secs, gold
 
 
-def item_for(doc: dict, gold_idx: int, answerable: bool, seed: int, provider: str, checkers: list[str]) -> dict | None:
-    """Build one verified item with `provider` writing it; every provider in `checkers` must agree an unanswerable item is unanswerable."""
+def item_for(
+    doc: dict, gold_idx: int, answerable: bool, seed: int, provider: str, checkers: list[str], hard: bool = False
+) -> dict | None:
+    """Build one verified item with `provider` writing it; every provider in `checkers` must agree an unanswerable
+    item is unanswerable. `hard` draws from HARD_STYLES and shows HARD_K_SECTIONS sections."""
     rng = random.Random(seed)
     sec = doc["sections"][gold_idx]
     q = parse_json(
@@ -138,7 +154,7 @@ def item_for(doc: dict, gold_idx: int, answerable: bool, seed: int, provider: st
                 {
                     "role": "user",
                     "content": QUESTION_PROMPT.format(
-                        title=sec["title"], text=sec["text"][:6000], style=rng.choice(STYLES)
+                        title=sec["title"], text=sec["text"][:6000], style=rng.choice(HARD_STYLES if hard else STYLES)
                     ),
                 }
             ],
@@ -149,7 +165,8 @@ def item_for(doc: dict, gold_idx: int, answerable: bool, seed: int, provider: st
     quotes = [x for x in q.get("quotes", []) if isinstance(x, str)]
     if not quotes or not all(norm(x) in norm(sec["text"]) for x in quotes):
         return None  # question generator invented its support: drop
-    secs, gold = make_context(doc["sections"], gold_idx, q["question"], answerable, rng)
+    k = HARD_K_SECTIONS if hard else K_SECTIONS
+    secs, gold = make_context(doc["sections"], gold_idx, q["question"], answerable, rng, k)
     if len(secs) < 2:
         return None
 
@@ -225,6 +242,10 @@ def main() -> None:
         default="nebius:0.7,openrouter:0.3",
         help="writers and their shares; every listed provider also votes on unanswerable items",
     )
+    ap.add_argument("--hard", action="store_true", help="harder question styles and more distractor sections")
+    ap.add_argument(
+        "--skip-items", nargs="*", default=[], help="item files whose (doc, section, kind) slots are not built again"
+    )
     ap.add_argument("--workers", type=int, default=16)
     ap.add_argument("--seed", type=int, default=1234)
     ap.add_argument("--out", required=True)
@@ -256,15 +277,15 @@ def main() -> None:
 
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    done = set()
+    done = {r["id"].rsplit("-", 1)[0] for path in args.skip_items for r in read_jsonl(path)}
     if out.exists():
-        done = {r["id"].rsplit("-", 1)[0] for r in read_jsonl(out)}
+        done |= {r["id"].rsplit("-", 1)[0] for r in read_jsonl(out)}
     jobs = [j for j in jobs if f"{j[0]['doc_id']}-{j[1]}-{'a' if j[2] else 'u'}" not in done]
     print(f"{len(docs)} docs, {len(jobs)} items to build", file=sys.stderr)
 
     ok = 0
     with ThreadPoolExecutor(args.workers) as ex, out.open("a") as f:
-        futs = [ex.submit(item_for, d, i, a, s, w, checkers) for d, i, a, s, w in jobs]
+        futs = [ex.submit(item_for, d, i, a, s, w, checkers, args.hard) for d, i, a, s, w in jobs]
         for n, fut in enumerate(as_completed(futs), 1):
             try:
                 it = fut.result()

@@ -62,13 +62,16 @@ def cmd_sample(args) -> None:
             texts = [t for t, n in group if n < args.max_tokens]  # a cut completion has no stop token to learn
             if len(set(texts)) < 2:
                 continue
+            rewards = [verifier_reward(it, t) for t in texts]
+            if sum(rewards) / len(rewards) > args.max_mean or max(rewards) - min(rewards) < args.min_spread:
+                continue  # a prompt the model already solves, or one its replies all score alike on, teaches little
             f.write(
                 json.dumps(
                     {
                         "id": it["id"],
                         "prompt": conv["messages"],
                         "completions": [[{"role": "assistant", "content": t}] for t in texts],
-                        "verifier_rewards": [verifier_reward(it, t) for t in texts],
+                        "verifier_rewards": rewards,
                         "answer": it["gold_answer"],
                     },
                     ensure_ascii=False,
@@ -130,7 +133,7 @@ def cmd_merge(args) -> None:
                 comps.append(c)
                 rewards.append(v + args.wc_weight * wc)
                 parts.append({"verifier": v, "whitecircle": wc})
-            if len(rewards) < 2 or max(rewards) - min(rewards) < MIN_SPREAD:
+            if len(rewards) < 2 or max(rewards) - min(rewards) < args.min_spread:
                 dropped_flat += 1  # a group whose replies score alike has advantage ~0 and trains nothing
                 continue
             f.write(
@@ -163,6 +166,8 @@ def main() -> None:
     s.add_argument("--k", type=int, default=8)
     s.add_argument("--max-tokens", type=int, default=640)
     s.add_argument("--seed", type=int, default=7)
+    s.add_argument("--max-mean", type=float, default=1.0, help="drop prompts whose mean verifier reward is above this")
+    s.add_argument("--min-spread", type=float, default=0.0, help="drop prompts whose rewards span less than this")
     s.add_argument("--out", required=True)
     pend = sub.add_parser("pending")
     pend.add_argument("--rows", required=True)
@@ -172,6 +177,7 @@ def main() -> None:
     m.add_argument("--rows", required=True)
     m.add_argument("--scored", nargs="+", required=True, help="score-offline-grpo output of every pass")
     m.add_argument("--wc-weight", type=float, default=0.5, help="0 keeps the verifier reward alone")
+    m.add_argument("--min-spread", type=float, default=MIN_SPREAD, help="drop groups whose rewards span less")
     m.add_argument("--out", required=True)
     args = ap.parse_args()
     {"sample": cmd_sample, "pending": cmd_pending, "merge": cmd_merge}[args.cmd](args)

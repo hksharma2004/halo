@@ -340,11 +340,14 @@ def _grpo_rows(round_tag: str, kind: str) -> str:
 
 
 @app.function(image=vllm_image, gpu=GPU, volumes={"/mnt/halo": volume}, secrets=[hf_secret], timeout=90 * 60)
-def grpo_sample_job(model: str, items: str, limit: int, k: int, round_tag: str) -> None:
+def grpo_sample_job(
+    model: str, items: str, limit: int, k: int, round_tag: str, max_mean: float, min_spread: float
+) -> None:
     _prepare()
     _run(
         ["python3", "/citeqa/grpo_data.py", "sample", "--model", model, "--items", items]
         + ["--limit", str(limit), "--k", str(k), "--out", _grpo_rows(round_tag, "rows")]
+        + ["--max-mean", str(max_mean), "--min-spread", str(min_spread)]
     )
     volume.commit()
 
@@ -424,9 +427,13 @@ def grpo_data(
     items: str = "/mnt/halo/citeqa/release/citeqa-grpo-pool.jsonl",
     limit: int = 600,
     k: int = 8,
+    max_mean: float = 1.0,
+    min_spread: float = 0.0,
 ) -> None:
-    """Sample from `model` (the SFT model by default), score, and push one dataset per arm."""
-    grpo_sample_job.remote(model or f"{hf_user}/citeqa-qwen3-4b-sft", items, limit, k, round_tag)
+    """Sample from `model` (the SFT model by default), keep the prompts it has not solved, score, and push one
+    dataset per arm."""
+    model = model or f"{hf_user}/citeqa-qwen3-4b-sft"
+    grpo_sample_job.remote(model, items, limit, k, round_tag, max_mean, min_spread)
     grpo_score_job.remote(hf_user, round_tag, arms)
 
 
