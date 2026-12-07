@@ -25,6 +25,7 @@ import generation  # noqa: E402
 import grpo_data  # noqa: E402
 import ifeval_checks  # noqa: E402
 import make_items  # noqa: E402
+import replay  # noqa: E402
 from evaluate import aggregate, score_item  # noqa: E402
 
 SECTIONS = [
@@ -468,3 +469,39 @@ def test_meta_questions_are_caught_and_subject_questions_kept():
     assert common.is_meta_question("When can an admin change a password according to the document?")
     assert not common.is_meta_question("What is the default link local range handled by the ip-masq agent?")
     assert not common.is_meta_question("Which page size does PostgreSQL use for heap files?")
+
+
+def test_hub_rows_are_written_once_then_read_without_datasets(tmp_path, monkeypatch):
+    calls = []
+
+    class FakeDatasets:
+        @staticmethod
+        def load_dataset(repo, config, split, revision):
+            calls.append((repo, config, split, revision))
+            return [
+                {"q": "a\u2028b", "kwargs": {"n": None}},
+                {"q": "b", "kwargs": {}},
+            ]  # U+2028: a line break to splitlines
+
+    monkeypatch.setenv("CITEQA_HUB_CACHE", str(tmp_path))
+    monkeypatch.setitem(sys.modules, "datasets", FakeDatasets)
+    first = common.load_hub_rows("org/set", "test", "abc", config="main")
+    assert (tmp_path / "org/set/main-test-abc.jsonl").exists()
+
+    monkeypatch.setitem(sys.modules, "datasets", None)  # the vLLM image: importing datasets would raise
+    assert common.load_hub_rows("org/set", "test", "abc", config="main") == first
+    assert calls == [("org/set", "main", "test", "abc")]
+
+
+def test_tools_block_is_found_past_the_prose_that_names_empty_tags():
+    system = (
+        "You are provided with function signatures within <tools> </tools> XML tags.\n"
+        '<tools>\n[{"type": "function", "function": {"name": "get_feed"}}]\n</tools>'
+    )
+    assert json.loads(replay.TOOLS_RE.search(system).group(1))[0]["function"]["name"] == "get_feed"
+
+
+def test_jsonl_rows_survive_unicode_line_separators(tmp_path):
+    path = tmp_path / "rows.jsonl"
+    path.write_text(json.dumps({"q": "a\u2028b\x85c"}, ensure_ascii=False) + "\n" + json.dumps({"q": "d"}) + "\n")
+    assert common.read_jsonl(path) == [{"q": "a\u2028b\x85c"}, {"q": "d"}]

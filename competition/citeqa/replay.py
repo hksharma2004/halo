@@ -1,9 +1,11 @@
 """Replay rows: general prompts (chat, instruction following, math, tool calls) answered by the base model itself.
 
 Mixed into SFT so training on cited document QA keeps the base behaviour everywhere else (self-distillation: the
-answers are Qwen's own, so no outside model's terms apply). Runs in Halo's vLLM image (or --backend hf).
+answers are Qwen's own, so no outside model's terms apply). Two steps, because the vLLM image has no `datasets`:
 
-    python competition/citeqa/replay.py --out /mnt/halo/citeqa/replay.jsonl
+    python competition/citeqa/replay.py prompts --prompts /mnt/halo/citeqa/replay-prompts.jsonl    # training image
+    python competition/citeqa/replay.py generate --prompts /mnt/halo/citeqa/replay-prompts.jsonl \
+        --out /mnt/halo/citeqa/replay.jsonl                                                       # vLLM image
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+from common import read_jsonl  # noqa: E402
 from generation import Sampling, build_backend  # noqa: E402
 
 BASE_MODEL = "Qwen/Qwen3-4B-Instruct-2507"
@@ -37,7 +40,7 @@ SOURCES = {
         80,
     ),
 }
-TOOLS_RE = re.compile(r"<tools>\s*(.*?)\s*</tools>", re.S)
+TOOLS_RE = re.compile(r"<tools>\s*(\[.*?\])\s*</tools>", re.S)  # the prose before names an empty <tools> </tools>
 
 
 def load_prompts(name: str, n: int, rng: random.Random) -> list[dict]:
@@ -86,28 +89,32 @@ def load_prompts(name: str, n: int, rng: random.Random) -> list[dict]:
     return out
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--backend", default="vllm", choices=["vllm", "hf"])
-    ap.add_argument("--scale", type=float, default=1.0, help="multiply every source's count")
-    ap.add_argument("--max-tokens", type=int, default=1536)
-    ap.add_argument("--seed", type=int, default=1234)
-    ap.add_argument("--out", required=True)
-    args = ap.parse_args()
+def write_prompts(path: Path, scale: float, seed: int) -> None:
+    """Sample twice each source's count, since generation drops cut-off and tool-less replies."""
+    rng = random.Random(seed)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w") as f:
+        for name, (_, _, _, count) in SOURCES.items():
+            n = max(1, int(count * scale))
+            for p in load_prompts(name, n, rng):
+                f.write(json.dumps({"source": name, "n": n, **p}, ensure_ascii=False) + "\n")
 
-    rng = random.Random(args.seed)
-    backend = build_backend(args.backend, BASE_MODEL, BASE_REVISION, None)
-    out = Path(args.out)
+
+def generate(prompts_path: Path, out: Path, backend_name: str, max_tokens: int, seed: int) -> None:
+    rows = read_jsonl(prompts_path)
+    backend = build_backend(backend_name, BASE_MODEL, BASE_REVISION, None)
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("w") as f:
-        for name, (repo, rev, lic, count) in SOURCES.items():
-            n = max(1, int(count * args.scale))
-            prompts = load_prompts(name, n, rng)
-            gens = backend.generate(prompts, Sampling(max_tokens=args.max_tokens, seed=args.seed))
+        for name, (repo, rev, lic, _) in SOURCES.items():
+            prompts = [r for r in rows if r["source"] == name]
+            if not prompts:
+                continue
+            n = prompts[0]["n"]
+            gens = backend.generate(prompts, Sampling(max_tokens=max_tokens, seed=seed))
             kept = 0
             for p, g in zip(prompts, gens, strict=False):
                 text, n_tok = g[0]
-                if n_tok >= args.max_tokens or not text.strip():
+                if n_tok >= max_tokens or not text.strip():
                     continue  # cut off or empty: would teach the model to stop mid-answer
                 if p.get("tools") and "<tool_call>" not in text:
                     continue  # tool rows exist to keep tool calling; a plain-text reply teaches nothing here
@@ -125,6 +132,26 @@ def main() -> None:
                 if kept >= n:
                     break
             print(f"{name}: kept {kept}/{n}", file=sys.stderr)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("step", choices=["prompts", "generate"])
+    ap.add_argument(
+        "--prompts", required=True, help="JSONL of sampled prompts: written by `prompts`, read by `generate`"
+    )
+    ap.add_argument("--out", help="replay rows (generate)")
+    ap.add_argument("--backend", default="vllm", choices=["vllm", "hf"])
+    ap.add_argument("--scale", type=float, default=1.0, help="multiply every source's count")
+    ap.add_argument("--max-tokens", type=int, default=1536)
+    ap.add_argument("--seed", type=int, default=1234)
+    args = ap.parse_args()
+    if args.step == "prompts":
+        write_prompts(Path(args.prompts), args.scale, args.seed)
+    elif not args.out:
+        ap.error("generate needs --out")
+    else:
+        generate(Path(args.prompts), Path(args.out), args.backend, args.max_tokens, args.seed)
 
 
 if __name__ == "__main__":

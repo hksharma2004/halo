@@ -14,10 +14,14 @@ from __future__ import annotations
 import argparse
 import json
 import random
+import sys
 from collections import defaultdict
 from pathlib import Path
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).parent))
+from common import read_jsonl  # noqa: E402
 
 HERE = Path(__file__).parent
 
@@ -29,7 +33,7 @@ def main() -> None:
     ap.add_argument("--out", default="data/citeqa/splits.json")
     args = ap.parse_args()
     cfg = yaml.safe_load(Path(args.sources).read_text())
-    docs = [json.loads(x) for x in Path(args.docs).read_text().splitlines()]
+    docs = read_jsonl(args.docs)
 
     seen_hash, seen_title, keep = set(), set(), []
     for d in sorted(docs, key=lambda d: d["doc_id"]):

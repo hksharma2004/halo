@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -35,6 +36,7 @@ ENV = {
     "HALO_DATA_ROOT": "/mnt/halo",
     "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
     "HALO_IN_CONTAINER": "1",
+    "CITEQA_HUB_CACHE": "/mnt/halo/hub-rows",
 }
 
 train_image = (
@@ -46,7 +48,11 @@ train_image = (
 vllm_image = (
     modal.Image.from_registry(f"public.ecr.aws/whitecircle/halo:vllm-0.32.0-{HALO_VERSION}")
     .entrypoint([])
-    .run_commands('ln -sf "$(command -v python3)" /usr/local/bin/python')  # Modal looks for `python`
+    .run_commands(
+        'ln -sf "$(command -v python3)" /usr/local/bin/python',  # Modal looks for `python`
+        # Modal's container client needs these and the vLLM image lacks them; pure Python, nothing else imports them.
+        "uv pip install --system --no-cache --no-deps grpclib==0.4.9 h2==4.4.1 hpack==4.2.0 hyperframe==6.1.0",
+    )
     .env(ENV)
     .add_local_dir(HERE, "/citeqa", ignore=["data", "__pycache__"])
 )
@@ -93,7 +99,7 @@ def _push(folder: str, repo: str) -> None:
 # ---------------------------------------------------------------------------------------------------------
 
 PROBE = (
-    "import importlib, sys; print(sys.version.split()[0]); "
+    "import importlib, importlib.util, sys; print(sys.version.split()[0]); "
     "[print(m, getattr(importlib.import_module(m), '__version__', 'ok')) if importlib.util.find_spec(m) "
     "else print(m, 'MISSING') for m in ('torch','transformers','peft','datasets','huggingface_hub','pandas',"
     "'pyarrow','vllm','halo','whitecircle')]"
@@ -151,16 +157,38 @@ def wc_policies(dry_run: bool = True) -> None:
 # ---------------------------------------------------------------------------------------------------------
 
 
-@app.function(image=vllm_image, gpu=GPU, volumes={"/mnt/halo": volume}, secrets=[hf_secret], timeout=3600)
-def replay_job(scale: float) -> None:
+REPLAY_PROMPTS = "/mnt/halo/citeqa/replay-prompts.jsonl"
+
+
+@app.function(image=train_image, volumes={"/mnt/halo": volume}, secrets=[hf_secret], timeout=1800)
+def replay_prompts_job(scale: float) -> None:
+    """No GPU: sample the replay prompts, since the vLLM image has no `datasets`."""
     _prepare()
-    _run(["python3", "/citeqa/replay.py", "--scale", str(scale), "--out", "/mnt/halo/citeqa/replay.jsonl"])
+    _run(["python", "/citeqa/replay.py", "prompts", "--prompts", REPLAY_PROMPTS, "--scale", str(scale)])
+    volume.commit()
+
+
+@app.function(image=vllm_image, gpu=GPU, volumes={"/mnt/halo": volume}, secrets=[hf_secret], timeout=3600)
+def replay_job() -> None:
+    _prepare()
+    _run(
+        [
+            "python3",
+            "/citeqa/replay.py",
+            "generate",
+            "--prompts",
+            REPLAY_PROMPTS,
+            "--out",
+            "/mnt/halo/citeqa/replay.jsonl",
+        ]
+    )
     volume.commit()
 
 
 @app.local_entrypoint()
 def replay(scale: float = 1.0) -> None:
-    replay_job.remote(scale)
+    replay_prompts_job.remote(scale)
+    replay_job.remote()
 
 
 @app.function(image=train_image, volumes={"/mnt/halo": volume}, secrets=[hf_secret], timeout=1800)
@@ -177,6 +205,18 @@ def publish(hf_user: str) -> None:
 # ---------------------------------------------------------------------------------------------------------
 # Evals
 # ---------------------------------------------------------------------------------------------------------
+
+
+@app.function(image=train_image, volumes={"/mnt/halo": volume}, secrets=[hf_secret], timeout=1800)
+def fetch_eval_rows_job(data: str, general: bool) -> None:
+    """No GPU: refill the Hub-row cache the vLLM image reads, since that image has no `datasets`."""
+    _prepare()
+    shutil.rmtree(ENV["CITEQA_HUB_CACHE"], ignore_errors=True)
+    code = f"from evaluate import load_items; load_items({data!r}, 0)"
+    if general:
+        code += "; import general; [t(1) for t in (general.task_ifeval, general.task_mmlu_pro, general.task_gsm8k)]"
+    _run(["python", "-c", code], cwd="/citeqa")
+    volume.commit()
 
 
 @app.function(image=vllm_image, gpu=GPU, volumes={"/mnt/halo": volume}, secrets=[hf_secret], timeout=90 * 60)
@@ -216,16 +256,18 @@ def eval_job(
 
 @app.local_entrypoint()
 def evaluate(
+    data: str,
     model: str = "Qwen/Qwen3-4B-Instruct-2507",
     revision: str = "cdbee75f17c01a7cc42f958dc650907174af0554",
     adapter: str = "",
-    data: str = "",
     tag: str = "base",
     general: bool = True,
     scale: float = 1.0,
     limit: int = 0,
     baseline_tag: str = "",
 ) -> None:
+    if not data.endswith(".jsonl"):
+        fetch_eval_rows_job.remote(data, general)
     print(
         json.dumps(eval_job.remote(model, revision, adapter, data, tag, general, scale, limit, baseline_tag), indent=1)
     )
@@ -318,8 +360,7 @@ def grpo_score_job(hf_user: str) -> None:
             "/mnt/halo/citeqa/grpo.jsonl",
         ]
     )
-    rows = [json.loads(x) for x in Path("/mnt/halo/citeqa/grpo.jsonl").read_text().splitlines()]
-    Dataset.from_list(rows).push_to_hub(f"{hf_user}/citeqa-grpo", private=True)
+    Dataset.from_json("/mnt/halo/citeqa/grpo.jsonl").push_to_hub(f"{hf_user}/citeqa-grpo", private=True)
     volume.commit()
 
 

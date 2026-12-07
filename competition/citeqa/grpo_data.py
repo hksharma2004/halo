@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import answer_text, build_messages, check_response, gold_recall  # noqa: E402
+from common import answer_text, build_messages, check_response, gold_recall, read_jsonl  # noqa: E402
 from evaluate import GOLD_RECALL_BAR  # noqa: E402
 
 WC_WEIGHT = 0.5
@@ -41,7 +41,7 @@ def verifier_reward(item: dict, response: str) -> float:
 def cmd_sample(args) -> None:
     from generation import Sampling, build_backend  # noqa: PLC0415 - imports vLLM/torch; merge needs neither
 
-    items = [json.loads(x) for x in Path(args.items).read_text().splitlines() if x.strip()]
+    items = read_jsonl(args.items)
     items = items[: args.limit] if args.limit else items
     backend = build_backend(args.backend, args.model, args.revision, args.adapter)
     convs = [{"messages": build_messages(it["sections"], it["question"])} for it in items]

@@ -1,6 +1,7 @@
 """Shared pieces of the cited document-QA project: sectioning, prompt format, citation parsing and checks.
 
-Standard library only, so the eval can import it inside the public Halo image without installing anything.
+Standard library only, so the eval can import it inside the public Halo images without installing anything;
+`load_hub_rows` imports `datasets` only when the rows are not already cached.
 
 Answer format the model is trained to produce:
     <claim> [S3: "exact span copied from section S3"]
@@ -10,9 +11,12 @@ and, when the provided sections do not contain the answer, exactly REFUSAL.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
+import os
 import re
 from collections import Counter
+from pathlib import Path
 
 REFUSAL = "Not found in the provided documents."
 
@@ -31,6 +35,32 @@ _WS = re.compile(r"\s+")
 _QUOTES = str.maketrans({"“": '"', "”": '"', "‘": "'", "’": "'", " ": " "})
 _TOKEN = re.compile(r"[a-z0-9]+")
 MIN_SPAN_CHARS = 12
+
+
+def read_jsonl(path: str | Path) -> list[dict]:
+    """Rows of a JSONL file. Splits on "\\n" only: `str.splitlines` also breaks on U+2028 and U+0085 inside strings."""
+    return [json.loads(x) for x in Path(path).read_text().split("\n") if x.strip()]
+
+
+def load_hub_rows(repo: str, split: str, revision: str | None = None, config: str | None = None) -> list[dict]:
+    """Rows of one split of a Hub dataset, as plain dicts.
+
+    With CITEQA_HUB_CACHE set, a JSONL copy under it is read when present and written when not: the vLLM image
+    has no `datasets`, so a CPU job in the training image fills the cache before any vLLM job reads it.
+    """
+    cache = os.environ.get("CITEQA_HUB_CACHE")
+    path = Path(cache, repo, f"{config or 'default'}-{split}-{revision or 'main'}.jsonl") if cache else None
+    if path is not None and path.exists():
+        return read_jsonl(path)
+    from datasets import load_dataset  # noqa: PLC0415 - absent from the vLLM image, which reads the cache
+
+    rows = list(load_dataset(repo, config, split=split, revision=revision))
+    if path is not None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text("".join(json.dumps(r) + "\n" for r in rows))  # escaped: U+2028 would split a line
+        tmp.replace(path)
+    return rows
 
 
 # ---------------------------------------------------------------------------------------------------------

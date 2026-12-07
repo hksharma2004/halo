@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import answer_text, build_messages, check_response, gold_recall, token_f1  # noqa: E402
+from common import answer_text, build_messages, check_response, gold_recall, load_hub_rows, read_jsonl, token_f1  # noqa: E402
 from generation import Sampling, build_backend  # noqa: E402
 
 GOLD_RECALL_BAR = 0.6
@@ -28,12 +28,10 @@ GOLD_RECALL_BAR = 0.6
 
 def load_items(spec: str, limit: int) -> list[dict]:
     if spec.endswith(".jsonl"):
-        items = [json.loads(x) for x in Path(spec).read_text().splitlines() if x.strip()]
+        items = read_jsonl(spec)
     else:
-        from datasets import load_dataset  # noqa: PLC0415 - in both Halo images; unused for local files
-
         repo, _, split = spec.partition("@")
-        items = list(load_dataset(repo, split=split or "eval"))
+        items = load_hub_rows(repo, split or "eval")
     for it in items:
         if isinstance(it["sections"], str):
             it["sections"] = json.loads(it["sections"])

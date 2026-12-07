@@ -41,6 +41,7 @@ from common import (  # noqa: E402
     is_meta_question,
     norm,
     rank_sections,
+    read_jsonl,
     render_sections,
     sectionize,
     sha256,
@@ -234,7 +235,7 @@ def main() -> None:
         docs = [doc_from_file(p) for p in args.file]
     else:
         ids = set(json.loads(Path(args.splits).read_text())[args.split])
-        docs = [d for d in map(json.loads, Path(args.docs).read_text().splitlines()) if d["doc_id"] in ids]
+        docs = [d for d in read_jsonl(args.docs) if d["doc_id"] in ids]
     docs.sort(key=lambda d: d["doc_id"])
     if args.limit_docs:  # take sources in turn so a small run still covers all of them
         by_source: dict[str, list[dict]] = {}
@@ -257,7 +258,7 @@ def main() -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     done = set()
     if out.exists():
-        done = {json.loads(x)["id"].rsplit("-", 1)[0] for x in out.read_text().splitlines()}
+        done = {r["id"].rsplit("-", 1)[0] for r in read_jsonl(out)}
     jobs = [j for j in jobs if f"{j[0]['doc_id']}-{j[1]}-{'a' if j[2] else 'u'}" not in done]
     print(f"{len(docs)} docs, {len(jobs)} items to build", file=sys.stderr)
 

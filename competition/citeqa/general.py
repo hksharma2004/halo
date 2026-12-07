@@ -18,6 +18,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+from common import load_hub_rows, read_jsonl  # noqa: E402
 from generation import Sampling, build_backend  # noqa: E402
 from ifeval_checks import follows_all, is_supported  # noqa: E402
 
@@ -43,11 +44,9 @@ def _sample(rows: list, n: int, seed: int = 1234) -> list:
 
 
 def task_ifeval(n: int):
-    from datasets import load_dataset  # noqa: PLC0415 - in both Halo images
-
     rows = [
         r
-        for r in load_dataset("google/IFEval", split="train", revision=REVISIONS["google/IFEval"])
+        for r in load_hub_rows("google/IFEval", "train", REVISIONS["google/IFEval"])
         if is_supported(r["instruction_id_list"])
     ]
     rows = _sample(rows, n)
@@ -56,9 +55,7 @@ def task_ifeval(n: int):
 
 
 def task_mmlu_pro(n: int):
-    from datasets import load_dataset  # noqa: PLC0415
-
-    rows = _sample(load_dataset("TIGER-Lab/MMLU-Pro", split="test", revision=REVISIONS["TIGER-Lab/MMLU-Pro"]), n)
+    rows = _sample(load_hub_rows("TIGER-Lab/MMLU-Pro", "test", REVISIONS["TIGER-Lab/MMLU-Pro"]), n)
     convs = []
     for r in rows:
         opts = "\n".join(f"({LETTERS[j]}) {o}" for j, o in enumerate(r["options"]))
@@ -76,9 +73,7 @@ def task_mmlu_pro(n: int):
 
 
 def task_gsm8k(n: int):
-    from datasets import load_dataset  # noqa: PLC0415
-
-    rows = _sample(load_dataset("openai/gsm8k", "main", split="test", revision=REVISIONS["openai/gsm8k"]), n)
+    rows = _sample(load_hub_rows("openai/gsm8k", "test", REVISIONS["openai/gsm8k"], config="main"), n)
     convs = [
         {
             "messages": [
@@ -173,7 +168,7 @@ def task_bfcl(n: int):
 
     def read(name: str) -> list[dict]:
         path = hf_hub_download(repo, name, repo_type="dataset", revision=rev)
-        return [json.loads(x) for x in Path(path).read_text().splitlines() if x.strip()]
+        return read_jsonl(path)
 
     answers = {r["id"]: r["ground_truth"] for r in read("possible_answer/BFCL_v3_simple.json")}
     rows = _sample([r for r in read("BFCL_v3_simple.json") if r["id"] in answers], n)

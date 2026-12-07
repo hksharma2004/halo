@@ -28,7 +28,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import build_messages, is_meta_question  # noqa: E402
+from common import build_messages, is_meta_question, read_jsonl  # noqa: E402
 
 NGRAM = 13
 
@@ -40,14 +40,15 @@ def ngrams(text: str, n: int = NGRAM) -> set[tuple]:
     return {tuple(w[i : i + n]) for i in range(len(w) - n + 1)}
 
 
-def read_jsonl(path: Path) -> list[dict]:
-    return [json.loads(x) for x in path.read_text().splitlines() if x.strip()] if path.exists() else []
+def read_jsonl_if_present(path: Path) -> list[dict]:
+    """A split or the replay file may be absent: that reads as no rows."""
+    return read_jsonl(path) if path.exists() else []
 
 
 def card_fields(out: Path, user: str) -> dict:
     """The numbers the dataset cards quote, read from a built release."""
     report = json.loads((out / "report.json").read_text())
-    sft = read_jsonl(out / "citeqa-sft.jsonl")
+    sft = read_jsonl_if_present(out / "citeqa-sft.jsonl")
     writers = Counter(r["generator"] for r in sft if r["kind"].startswith("docqa"))
     replay = report["mix"].get("replay", 0) + sum(v for k, v in report["mix"].items() if k.startswith("replay-"))
     return {
@@ -70,11 +71,11 @@ def publish(out: Path, user: str) -> None:
     from huggingface_hub import DatasetCard  # noqa: PLC0415
 
     fields = card_fields(out, user)
-    evals = {s: read_jsonl(out / f"citeqa-eval-{s}.jsonl") for s in ("eval", "test", "fresh")}
+    evals = {s: read_jsonl_if_present(out / f"citeqa-eval-{s}.jsonl") for s in ("eval", "test", "fresh")}
     parts = {
-        "citeqa-sft": DatasetDict({"train": Dataset.from_list(read_jsonl(out / "citeqa-sft.jsonl"))}),
+        "citeqa-sft": DatasetDict({"train": Dataset.from_list(read_jsonl_if_present(out / "citeqa-sft.jsonl"))}),
         "citeqa-eval": DatasetDict({s: Dataset.from_list(r) for s, r in evals.items() if r}),
-        "citeqa-docs": DatasetDict({"train": Dataset.from_list(read_jsonl(out / "citeqa-docs.jsonl"))}),
+        "citeqa-docs": DatasetDict({"train": Dataset.from_list(read_jsonl_if_present(out / "citeqa-docs.jsonl"))}),
     }
     for name, data in parts.items():
         repo = f"{user}/{name}"
@@ -106,7 +107,7 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     splits = json.loads(Path(args.splits).read_text())
     held_docs = set(splits["eval"]) | set(splits["test"]) | set(splits["fresh"])
-    held = {s: read_jsonl(items_dir / f"{s}_items.jsonl") for s in ("eval", "test", "fresh")}
+    held = {s: read_jsonl_if_present(items_dir / f"{s}_items.jsonl") for s in ("eval", "test", "fresh")}
     held_grams = set()
     for rows in held.values():
         for it in rows:
@@ -115,7 +116,7 @@ def main() -> None:
     stats = Counter()
     sft = []
     seen_questions = set()
-    for it in (it for path in sorted(items_dir.glob("train_items*.jsonl")) for it in read_jsonl(path)):
+    for it in (it for path in sorted(items_dir.glob("train_items*.jsonl")) for it in read_jsonl_if_present(path)):
         key = " ".join(re.findall(r"[a-z0-9]+", it["question"].lower()))
         if key in seen_questions:  # passes with other seeds can land on the same question
             stats["dropped_duplicate_question"] += 1
@@ -144,7 +145,7 @@ def main() -> None:
                 "verifier": json.dumps(it["verifier"]),
             }
         )
-    replay = read_jsonl(Path(args.replay))
+    replay = read_jsonl_if_present(Path(args.replay))
     rng = random.Random(args.seed)
     rng.shuffle(replay)
     n_replay = round(len(sft) * args.replay_share / (1 - args.replay_share))
@@ -185,12 +186,12 @@ def main() -> None:
             "sha256": d["sha256"],
             "n_sections": len(d["sections"]),
         }
-        for d in read_jsonl(Path(args.docs))
+        for d in read_jsonl_if_present(Path(args.docs))
     ]
 
     # the RL pool: train-document items no SFT row asked, so GRPO practises on questions the model has not seen
     grpo = []
-    for it in read_jsonl(items_dir / "grpo_items.jsonl"):
+    for it in read_jsonl_if_present(items_dir / "grpo_items.jsonl"):
         key = " ".join(re.findall(r"[a-z0-9]+", it["question"].lower()))
         if key in seen_questions or is_meta_question(it["question"]) or it["doc_id"] in held_docs:
             stats["grpo_dropped"] += 1
