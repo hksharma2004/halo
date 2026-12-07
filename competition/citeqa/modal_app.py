@@ -454,3 +454,25 @@ def grpo_job(hf_user: str, base_model: str, round_tag: str, arm: str, smoke: boo
 def train_grpo(hf_user: str, arm: str, base_model: str = "", round_tag: str = "r1", smoke: bool = False) -> None:
     """Arm `verifier` (C) or `wc` (D) on top of `base_model`, the SFT model by default."""
     grpo_job.remote(hf_user, base_model or f"{hf_user}/citeqa-qwen3-4b-sft", round_tag, arm, smoke)
+
+
+@app.function(image=train_image, volumes={"/mnt/halo": volume}, secrets=[hf_secret], timeout=1800)
+def join_rounds_job(hf_user: str, rounds: str, round_tag: str, arms: str) -> None:
+    """No GPU: one dataset per arm holding the merged groups of every round in `rounds`, under `round_tag`."""
+    from datasets import Dataset  # noqa: PLC0415
+
+    for arm in arms.split(","):
+        joined = _grpo_rows(round_tag, arm)
+        with Path(joined).open("w") as out:
+            for source in rounds.split(","):
+                out.write(Path(_grpo_rows(source, arm)).read_text())
+        groups = Path(joined).read_text().count("\n")
+        print(f"{arm}: {groups} groups", flush=True)
+        Dataset.from_json(joined).push_to_hub(f"{hf_user}/citeqa-grpo-{round_tag}-{arm}", private=True)
+    volume.commit()
+
+
+@app.local_entrypoint()
+def join_rounds(hf_user: str, rounds: str, round_tag: str, arms: str = "verifier,wc") -> None:
+    """Train on several rounds' groups at once, e.g. hard answerable groups plus a refusal round."""
+    join_rounds_job.remote(hf_user, rounds, round_tag, arms)
