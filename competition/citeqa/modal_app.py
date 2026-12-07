@@ -349,6 +349,23 @@ def grpo_sample_job(model: str, items: str, limit: int, k: int, round_tag: str) 
     volume.commit()
 
 
+def _complete_lines(path: str) -> bool:
+    """Whether `path` holds a scored row, after dropping a last line a stopped writer left cut off."""
+    file = Path(path)
+    if not file.exists():
+        return False
+    lines = file.read_text().split("\n")
+    keep = [line for line in lines[:-1] if line.strip()]
+    if lines[-1].strip():
+        try:
+            json.loads(lines[-1])
+            keep.append(lines[-1])
+        except json.JSONDecodeError:
+            pass
+    file.write_text("".join(line + "\n" for line in keep))
+    return bool(keep)
+
+
 @app.function(
     image=train_image,
     volumes={"/mnt/halo": volume},
@@ -358,22 +375,16 @@ def grpo_sample_job(model: str, items: str, limit: int, k: int, round_tag: str) 
 def grpo_score_job(hf_user: str, round_tag: str, arms: str) -> None:
     """No GPU: White Circle scoring, then one dataset per arm with the verifier rewards merged in.
 
-    The project's rate limit turns completions away with a 200 that Halo cannot retry, so each pass scores what
-    the passes before it left, until nothing is left or a pass scores nothing.
+    Scoring runs under the project's per-second event limit (wc_score.py). Each pass scores what the passes before
+    it left, its own earlier runs included, so a stopped job resumes where it stood.
     """
     from datasets import Dataset  # noqa: PLC0415
 
-    rows, pending, passes = _grpo_rows(round_tag, "rows"), _grpo_rows(round_tag, "rows"), []
-    for n in range(1, 5):
-        scored = _grpo_rows(round_tag, f"wc-{n}")
-        _run(
-            ["halo", "run", "score-offline-grpo", "/citeqa/configs/whitecircle-score.yaml"]
-            + ["--input", pending, "--output", scored],
-            cwd="/workspace",
-        )
-        if not Path(scored).read_text().strip():
-            raise RuntimeError(f"White Circle pass {n} scored nothing: check the project's rate limit and quota")
-        passes.append(scored)
+    rows = _grpo_rows(round_tag, "rows")
+    written = [n for n in range(1, 20) if Path(_grpo_rows(round_tag, f"wc-{n}")).exists()]
+    passes = [_grpo_rows(round_tag, f"wc-{n}") for n in written if _complete_lines(_grpo_rows(round_tag, f"wc-{n}"))]
+    first = max(written, default=0) + 1
+    for n in range(first, first + 6):
         pending = _grpo_rows(round_tag, f"left-{n}")
         left = subprocess.run(
             ["python", "/citeqa/grpo_data.py", "pending", "--rows", rows, "--scored", *passes, "--out", pending],
@@ -384,6 +395,16 @@ def grpo_score_job(hf_user: str, round_tag: str, arms: str) -> None:
         print(left, flush=True)
         if json.loads(left)["unscored_completions"] == 0:
             break
+        scored = _grpo_rows(round_tag, f"wc-{n}")
+        _run(
+            ["python", "/citeqa/wc_score.py", "/citeqa/configs/whitecircle-score.yaml"]
+            + ["--input", pending, "--output", scored],
+            cwd="/workspace",
+        )
+        volume.commit()
+        if not _complete_lines(scored):
+            raise RuntimeError(f"White Circle pass {n} scored nothing: check the project's rate limit and quota")
+        passes.append(scored)
     for arm in arms.split(","):
         merged = _grpo_rows(round_tag, arm)
         _run(
