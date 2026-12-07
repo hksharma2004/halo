@@ -355,7 +355,7 @@ def grpo_sample_job(model: str, items: str, limit: int, k: int, round_tag: str) 
     secrets=[hf_secret, *wc_secrets],
     timeout=6 * 3600,
 )
-def grpo_score_job(hf_user: str, round_tag: str, arms: list[str]) -> None:
+def grpo_score_job(hf_user: str, round_tag: str, arms: str) -> None:
     """No GPU: White Circle scoring, then one dataset per arm with the verifier rewards merged in."""
     from datasets import Dataset  # noqa: PLC0415
 
@@ -365,7 +365,7 @@ def grpo_score_job(hf_user: str, round_tag: str, arms: list[str]) -> None:
         + ["--input", rows, "--output", scored],
         cwd="/workspace",
     )
-    for arm in arms:
+    for arm in arms.split(","):
         merged = _grpo_rows(round_tag, arm)
         _run(
             ["python", "/citeqa/grpo_data.py", "merge", "--rows", rows, "--scored", scored]
@@ -387,7 +387,7 @@ def grpo_data(
 ) -> None:
     """Sample from `model` (the SFT model by default), score, and push one dataset per arm."""
     grpo_sample_job.remote(model or f"{hf_user}/citeqa-qwen3-4b-sft", items, limit, k, round_tag)
-    grpo_score_job.remote(hf_user, round_tag, arms.split(","))
+    grpo_score_job.remote(hf_user, round_tag, arms)
 
 
 @app.function(image=train_image, gpu=GPU, volumes={"/mnt/halo": volume}, secrets=[hf_secret], timeout=3 * 3600)
