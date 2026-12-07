@@ -348,11 +348,13 @@ def test_merge_matches_by_text_and_drops_flat_groups(tmp_path):
     ]
     (tmp_path / "rows.jsonl").write_text("\n".join(map(json.dumps, rows)))
     (tmp_path / "wc.jsonl").write_text("\n".join(map(json.dumps, scored)))
-    out = tmp_path / "grpo.jsonl"
-    grpo_data.cmd_merge(type("A", (), {"rows": tmp_path / "rows.jsonl", "scored": tmp_path / "wc.jsonl", "out": out}))
-    got = [json.loads(x) for x in out.read_text().splitlines()]
-    assert len(got) == 1 and got[0]["id"] == "a"
-    assert got[0]["rewards"] == [1.0 + 1.0 * grpo_data.WC_WEIGHT, 0.5 + 0.0 * grpo_data.WC_WEIGHT]
+    for weight in (0.5, 0.0):  # arm D, then arm C: the White Circle term weighted, then left out
+        out = tmp_path / f"grpo-{weight}.jsonl"
+        args = {"rows": tmp_path / "rows.jsonl", "scored": tmp_path / "wc.jsonl", "out": out, "wc_weight": weight}
+        grpo_data.cmd_merge(type("A", (), args))
+        got = common.read_jsonl(out)
+        assert len(got) == 1 and got[0]["id"] == "a"
+        assert got[0]["rewards"] == [1.0 + weight, 0.5]
 
 
 def test_cleaning_strips_heading_noise_escapes_and_navigation():

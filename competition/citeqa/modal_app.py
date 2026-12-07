@@ -5,10 +5,10 @@
     modal volume put citeqa data/citeqa/release /citeqa/release && \
         CITEQA_GPU= modal run competition/citeqa/modal_app.py::publish --hf-user <user>
     modal run competition/citeqa/modal_app.py::replay --scale 1.0
-    modal run competition/citeqa/modal_app.py::evaluate --model Qwen/Qwen3-4B-Instruct-2507 --tag base
+    modal run competition/citeqa/modal_app.py::evaluate --data <user>/citeqa-eval@test --tag base
     modal run competition/citeqa/modal_app.py::train_sft --hf-user <user> [--smoke]
-    modal run competition/citeqa/modal_app.py::grpo_sample --hf-user <user>
-    modal run competition/citeqa/modal_app.py::train_grpo --hf-user <user>
+    CITEQA_WHITECIRCLE=1 modal run competition/citeqa/modal_app.py::grpo_data --hf-user <user>    # arms verifier, wc
+    modal run competition/citeqa/modal_app.py::train_grpo --hf-user <user> --arm wc [--smoke]
 
 Secrets: `huggingface-secret` (HF_TOKEN, write) and, for White Circle scoring, `custom-secret`
 (WHITECIRCLE_API_KEY), named only when CITEQA_WHITECIRCLE=1 is set at launch.
@@ -78,9 +78,11 @@ def _run(cmd: list[str], cwd: str = "/") -> None:
     subprocess.run(cmd, check=True, cwd=cwd)
 
 
-def _config(name: str, hf_user: str) -> str:
-    """Copy a recipe from configs/ with HF_USER filled in; returns its path."""
-    text = Path("/citeqa/configs", name).read_text().replace("HF_USER", hf_user)
+def _config(name: str, **fill: str) -> str:
+    """Copy a recipe from configs/ with its upper-case placeholders filled in; returns its path."""
+    text = Path("/citeqa/configs", name).read_text()
+    for key, value in fill.items():
+        text = text.replace(key, value)
     path = Path("/mnt/halo/tmp", name)
     path.write_text(text)
     return str(path)
@@ -281,7 +283,7 @@ def evaluate(
 @app.function(image=train_image, gpu=GPU, volumes={"/mnt/halo": volume}, secrets=[hf_secret], timeout=3 * 3600)
 def sft_job(hf_user: str, smoke: bool) -> None:
     _prepare()
-    cfg = _config("sft-lora.yaml", hf_user)
+    cfg = _config("sft-lora.yaml", HF_USER=hf_user)
     out = "/mnt/halo/checkpoints/citeqa-sft-lora" + ("-smoke" if smoke else "")
     extra = ["--max_steps=10", "--save_strategy=no", "--eval_strategy=no"] if smoke else []
     _run(["python", "scripts/training/sft.py", cfg, f"--output_dir={out}", *extra], cwd="/workspace")
@@ -301,25 +303,20 @@ def train_sft(hf_user: str, smoke: bool = False) -> None:
     sft_job.remote(hf_user, smoke)
 
 
+# GRPO arms, by the weight of the White Circle term in the reward: arm C trains on the verifier alone.
+ARMS = {"verifier": 0.0, "wc": 0.5}
+
+
+def _grpo_rows(round_tag: str, kind: str) -> str:
+    return f"/mnt/halo/citeqa/grpo-{round_tag}-{kind}.jsonl"
+
+
 @app.function(image=vllm_image, gpu=GPU, volumes={"/mnt/halo": volume}, secrets=[hf_secret], timeout=90 * 60)
-def grpo_sample_job(hf_user: str, items: str, limit: int, k: int) -> None:
+def grpo_sample_job(model: str, items: str, limit: int, k: int, round_tag: str) -> None:
     _prepare()
     _run(
-        [
-            "python3",
-            "/citeqa/grpo_data.py",
-            "sample",
-            "--model",
-            f"{hf_user}/citeqa-qwen3-4b-sft",
-            "--items",
-            items,
-            "--limit",
-            str(limit),
-            "--k",
-            str(k),
-            "--out",
-            "/mnt/halo/citeqa/grpo-rows.jsonl",
-        ]
+        ["python3", "/citeqa/grpo_data.py", "sample", "--model", model, "--items", items]
+        + ["--limit", str(limit), "--k", str(k), "--out", _grpo_rows(round_tag, "rows")]
     )
     volume.commit()
 
@@ -330,60 +327,61 @@ def grpo_sample_job(hf_user: str, items: str, limit: int, k: int) -> None:
     secrets=[hf_secret, *wc_secrets],
     timeout=6 * 3600,
 )
-def grpo_score_job(hf_user: str) -> None:
-    """No GPU: White Circle scoring, merge with the verifier rewards, push the GRPO dataset."""
+def grpo_score_job(hf_user: str, round_tag: str, arms: list[str]) -> None:
+    """No GPU: White Circle scoring, then one dataset per arm with the verifier rewards merged in."""
     from datasets import Dataset  # noqa: PLC0415
 
+    rows, scored = _grpo_rows(round_tag, "rows"), _grpo_rows(round_tag, "wc")
     _run(
-        [
-            "halo",
-            "run",
-            "score-offline-grpo",
-            "/citeqa/configs/whitecircle-score.yaml",
-            "--input",
-            "/mnt/halo/citeqa/grpo-rows.jsonl",
-            "--output",
-            "/mnt/halo/citeqa/grpo-wc.jsonl",
-        ],
+        ["halo", "run", "score-offline-grpo", "/citeqa/configs/whitecircle-score.yaml"]
+        + ["--input", rows, "--output", scored],
         cwd="/workspace",
     )
-    _run(
-        [
-            "python",
-            "/citeqa/grpo_data.py",
-            "merge",
-            "--rows",
-            "/mnt/halo/citeqa/grpo-rows.jsonl",
-            "--scored",
-            "/mnt/halo/citeqa/grpo-wc.jsonl",
-            "--out",
-            "/mnt/halo/citeqa/grpo.jsonl",
-        ]
-    )
-    Dataset.from_json("/mnt/halo/citeqa/grpo.jsonl").push_to_hub(f"{hf_user}/citeqa-grpo", private=True)
+    for arm in arms:
+        merged = _grpo_rows(round_tag, arm)
+        _run(
+            ["python", "/citeqa/grpo_data.py", "merge", "--rows", rows, "--scored", scored]
+            + ["--wc-weight", str(ARMS[arm]), "--out", merged]
+        )
+        Dataset.from_json(merged).push_to_hub(f"{hf_user}/citeqa-grpo-{round_tag}-{arm}", private=True)
     volume.commit()
 
 
 @app.local_entrypoint()
 def grpo_data(
-    hf_user: str, items: str = "/mnt/halo/citeqa/release/citeqa-grpo-pool.jsonl", limit: int = 600, k: int = 8
+    hf_user: str,
+    model: str = "",
+    round_tag: str = "r1",
+    arms: str = "verifier,wc",
+    items: str = "/mnt/halo/citeqa/release/citeqa-grpo-pool.jsonl",
+    limit: int = 600,
+    k: int = 8,
 ) -> None:
-    grpo_sample_job.remote(hf_user, items, limit, k)
-    grpo_score_job.remote(hf_user)
+    """Sample from `model` (the SFT model by default), score, and push one dataset per arm."""
+    grpo_sample_job.remote(model or f"{hf_user}/citeqa-qwen3-4b-sft", items, limit, k, round_tag)
+    grpo_score_job.remote(hf_user, round_tag, arms.split(","))
 
 
 @app.function(image=train_image, gpu=GPU, volumes={"/mnt/halo": volume}, secrets=[hf_secret], timeout=3 * 3600)
-def grpo_job(hf_user: str, smoke: bool) -> None:
+def grpo_job(hf_user: str, base_model: str, round_tag: str, arm: str, smoke: bool) -> None:
     _prepare()
-    cfg = _config("offline-grpo-lora.yaml", hf_user)
-    out = "/mnt/halo/checkpoints/citeqa-grpo-lora" + ("-smoke" if smoke else "")
+    name = f"citeqa-qwen3-4b-grpo-{round_tag}-{arm}"
+    cfg = _config("offline-grpo-lora.yaml", MODEL=base_model, DATASET=f"{hf_user}/citeqa-grpo-{round_tag}-{arm}")
+    out = f"/mnt/halo/checkpoints/{name}-lora" + ("-smoke" if smoke else "")
     extra = ["--max_steps=10", "--save_strategy=no"] if smoke else []
     _run(["python", "scripts/training/grpo/offline.py", cfg, f"--output_dir={out}", *extra], cwd="/workspace")
     if not smoke:
-        _push(out, f"{hf_user}/citeqa-qwen3-4b-grpo-lora")
+        merged = f"/mnt/halo/checkpoints/{name}"
+        _run(
+            ["python", "scripts/after_training/merge_peft_adapters.py", "--adapter_dir", out, "--output_dir", merged],
+            cwd="/workspace",
+        )
+        _push(out, f"{hf_user}/{name}-lora")
+        _push(merged, f"{hf_user}/{name}")
     volume.commit()
 
 
 @app.local_entrypoint()
-def train_grpo(hf_user: str, smoke: bool = False) -> None:
-    grpo_job.remote(hf_user, smoke)
+def train_grpo(hf_user: str, arm: str, base_model: str = "", round_tag: str = "r1", smoke: bool = False) -> None:
+    """Arm `verifier` (C) or `wc` (D) on top of `base_model`, the SFT model by default."""
+    grpo_job.remote(hf_user, base_model or f"{hf_user}/citeqa-qwen3-4b-sft", round_tag, arm, smoke)

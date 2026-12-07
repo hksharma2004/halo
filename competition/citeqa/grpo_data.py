@@ -5,8 +5,8 @@ White Circle policy score that `halo run score-offline-grpo` writes.
     python competition/citeqa/grpo_data.py sample --model <sft model> --items train_items.jsonl --out rows.jsonl
     # 2. in the training image: White Circle score (rewards = the policy term only)
     halo run score-offline-grpo competition/citeqa/configs/whitecircle-score.yaml --input rows.jsonl --output wc.jsonl
-    # 3. anywhere: final reward = verifier + WC_WEIGHT * white circle; groups with no spread are dropped
-    python competition/citeqa/grpo_data.py merge --rows rows.jsonl --scored wc.jsonl --out grpo.jsonl
+    # 3. anywhere: final reward = verifier + --wc-weight x White Circle; groups with no spread are dropped
+    python competition/citeqa/grpo_data.py merge --rows rows.jsonl --scored wc.jsonl --wc-weight 0.5 --out grpo.jsonl
 
 Verifier reward in [0, 1]: an unanswerable item earns 1 for the exact refusal; an answerable one earns
 0.5 x the share of valid citations + 0.2 x claim coverage + 0.3 x gold-answer recall (capped at the eval's bar),
@@ -24,7 +24,6 @@ sys.path.insert(0, str(Path(__file__).parent))
 from common import answer_text, build_messages, check_response, gold_recall, read_jsonl  # noqa: E402
 from evaluate import GOLD_RECALL_BAR  # noqa: E402
 
-WC_WEIGHT = 0.5
 MIN_SPREAD = 0.05
 
 
@@ -77,15 +76,11 @@ def cmd_sample(args) -> None:
 
 
 def cmd_merge(args) -> None:
-    rows = {}
-    for x in Path(args.rows).read_text().splitlines():
-        r = json.loads(x)
-        rows[r["id"]] = r
+    rows = {r["id"]: r for r in read_jsonl(args.rows)}
     by_prompt = {json.dumps(r["prompt"]): r for r in rows.values()}
     kept = dropped_flat = dropped_unmatched = 0
     with Path(args.out).open("w") as f:
-        for x in Path(args.scored).read_text().splitlines():
-            s = json.loads(x)
+        for s in read_jsonl(args.scored):
             src = rows.get(s.get("id")) or by_prompt.get(json.dumps(s["prompt"]))
             if src is None:
                 dropped_unmatched += 1
@@ -97,7 +92,7 @@ def cmd_merge(args) -> None:
                 if v is None:
                     continue
                 comps.append(c)
-                rewards.append(v + WC_WEIGHT * wc)
+                rewards.append(v + args.wc_weight * wc)
                 parts.append({"verifier": v, "whitecircle": wc})
             if len(rewards) < 2 or max(rewards) - min(rewards) < MIN_SPREAD:
                 dropped_flat += 1  # a group whose replies score alike has advantage ~0 and trains nothing
@@ -136,6 +131,7 @@ def main() -> None:
     m = sub.add_parser("merge")
     m.add_argument("--rows", required=True)
     m.add_argument("--scored", required=True)
+    m.add_argument("--wc-weight", type=float, default=0.5, help="0 keeps the verifier reward alone")
     m.add_argument("--out", required=True)
     args = ap.parse_args()
     {"sample": cmd_sample, "merge": cmd_merge}[args.cmd](args)

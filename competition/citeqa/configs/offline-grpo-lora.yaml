@@ -1,13 +1,13 @@
 # Cited document QA: offline GRPO (LoRA) on top of the merged SFT model. Rewards are precomputed by
 # grpo_data.py: the deterministic citation verifier plus the White Circle policy term (whitecircle-score.yaml).
-# HF_USER is filled in by modal_app.py before launch.
+# MODEL (the policy to improve) and DATASET (one arm's scored groups) are filled in by modal_app.py before launch.
 # Launch: python scripts/training/grpo/offline.py <this config>
 
 # --- Model ---
-model_name_or_path: HF_USER/citeqa-qwen3-4b-sft
+model_name_or_path: MODEL
 
 # --- Dataset ---
-dataset: HF_USER/citeqa-grpo@train
+dataset: DATASET@train
 test_size: 0.02
 remove_unused_columns: false
 
