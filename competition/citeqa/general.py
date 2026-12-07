@@ -102,14 +102,21 @@ def task_gsm8k(n: int):
 
 
 def _to_json_schema(p):
-    if isinstance(p, dict):
-        out = {k: _to_json_schema(v) for k, v in p.items()}
-        t = out.get("type")
-        out["type"] = {"dict": "object", "float": "number", "tuple": "array", "any": "string"}.get(t, t)
-        return out
+    """BFCL's Python-flavoured types as JSON Schema. `properties` maps names to schemas: a parameter may be
+    called `type`, so that map is never read as a schema itself."""
     if isinstance(p, list):
         return [_to_json_schema(x) for x in p]
-    return p
+    if not isinstance(p, dict):
+        return p
+    out = {
+        k: {name: _to_json_schema(s) for name, s in v.items()} if k == "properties" else _to_json_schema(v)
+        for k, v in p.items()
+    }
+    if isinstance(out.get("type"), str):
+        out["type"] = {"dict": "object", "float": "number", "tuple": "array", "any": "string"}.get(
+            out["type"], out["type"]
+        )
+    return out
 
 
 def _same(value, allowed: list) -> bool:

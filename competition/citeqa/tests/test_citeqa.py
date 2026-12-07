@@ -507,3 +507,16 @@ def test_jsonl_rows_survive_unicode_line_separators(tmp_path):
     path = tmp_path / "rows.jsonl"
     path.write_text(json.dumps({"q": "a\u2028b\x85c"}, ensure_ascii=False) + "\n" + json.dumps({"q": "d"}) + "\n")
     assert common.read_jsonl(path) == [{"q": "a\u2028b\x85c"}, {"q": "d"}]
+
+
+def test_bfcl_schema_keeps_a_parameter_named_type():
+    fn = {
+        "type": "dict",
+        "properties": {"type": {"type": "string"}, "year": {"type": "float"}},
+        "required": ["type"],
+    }
+    assert general._to_json_schema(fn) == {
+        "type": "object",
+        "properties": {"type": {"type": "string"}, "year": {"type": "number"}},
+        "required": ["type"],
+    }
