@@ -43,6 +43,23 @@ hallucinated citation rate is the share of quotes not found in their section.
 The four general checks (300 IFEval, 400 MMLU-Pro and 300 GSM8K prompts, plus BFCL simple tool calls) are there
 because a narrow fine-tune can quietly break a small model's other skills. All four stay within about one point.
 
+### Fresh questions
+
+A model can learn the quirks of its own test set, so I checked the gain on questions written after training.
+DeepSeek-V4.1-Flash-1017 on Baseten wrote them with the same generator, from 30 documents I had held back from
+training and from both eval splits. 75 survived the filters, from 29 documents, 15 of them unanswerable. I removed
+one duplicate and two items whose answers repeat a training answer word for word, because those sites reuse a
+sentence across pages. They are the `fresh` split of citeqa-eval.
+
+| Measure (75 fresh items) | Base | SFT | SFT + GRPO |
+|---|---|---|---|
+| Grounded accuracy | 0.6756 | 0.9067 | **0.9156** |
+| Hallucinated citation rate | 17.9% | 3.64% | **3.36%** |
+| Refusal recall | 0.8667 | 0.9333 | 0.9333 |
+
+The gain holds. Against the test set, the base model scores a little higher on these items and both trained
+models a little lower, so the margin narrows from 0.32 to 0.24. The GRPO stage still adds a small step over SFT.
+
 ## Method
 
 **Documents.** Firecrawl scraped 308 pages from seven sources with permissive licenses or in the public domain:
@@ -153,4 +170,5 @@ Third-party materials:
 | OpenRouter | Qwen3-235B-A22B-2507 wrote the rest and voted on every unanswerable item |
 | Firecrawl | Discovered and scraped the 308 source documents |
 | White Circle | Five policies scored 5,871 GRPO completions and form half of the GRPO reward |
+| Baseten | Model APIs: DeepSeek-V4.1-Flash-1017 wrote the 75 fresh eval items after training, about $0.09 of the free credit |
 | HuggingFace | Hosts the model and the datasets |

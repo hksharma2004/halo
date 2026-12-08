@@ -48,6 +48,11 @@ and up to 512 new tokens. The training seed is 42.
 | GSM8K (%) | 93.44 | 92.67 |
 | BFCL (%) | 92.83 | 92.67 |
 
+The gain holds on questions written after training. DeepSeek-V4.1-Flash-1017 on Baseten wrote 75 fresh items
+from 29 documents that no training row, eval item or test item came from, and they are the `fresh` split of
+`hksharma2004/citeqa-eval`. On them, grounded accuracy goes from 0.6756 for the base model to 0.9067 after SFT and
+0.9156 after GRPO, and hallucinated citations fall from 17.9% to 3.36%.
+
 I trained both rewards on the same GRPO prompts. The citation check alone gives grounded accuracy 0.9198 and
 2.08% hallucinated citations, and adding White Circle gives 0.9228 and 1.39%. The `metrics.json` of every model I
 evaluated is in `competition/citeqa/results/`.
