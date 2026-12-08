@@ -28,7 +28,7 @@ track: "ft-hf"
 # Best-use tracks this project also enters, one per partner platform you used:
 #   modal, baseten, nebius (Token Factory), openrouter, firecrawl, lovable, white-circle
 # They aren't separate projects. Each is judged on its own.
-partner_tracks: [modal, nebius, openrouter, firecrawl, lovable, white-circle, baseten]
+partner_tracks: [modal, nebius, openrouter, firecrawl, white-circle, baseten]
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
 title: "A 4B model that quotes its sources word for word, or says it can't find the answer"
