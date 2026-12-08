@@ -1,0 +1,89 @@
+{
+ "model": "hksharma2004/citeqa-qwen3-4b-grpo-h2-wc",
+ "revision": null,
+ "adapter": null,
+ "backend": "vllm",
+ "data": "hksharma2004/citeqa-eval@test",
+ "n_items": 108,
+ "seeds": [
+  0,
+  1,
+  2
+ ],
+ "summary": {
+  "grounded_accuracy": {
+   "mean": 0.8055555555555557,
+   "std": 0.022680460581325734
+  },
+  "citation_validity": {
+   "mean": 0.8736169549633784,
+   "std": 0.010564001138268116
+  },
+  "hallucinated_citation_rate": {
+   "mean": 0.07576072752867487,
+   "std": 0.009682522617690809
+  },
+  "claim_coverage": {
+   "mean": 0.9511403860281842,
+   "std": 0.005911644798654992
+  },
+  "refusal_precision": {
+   "mean": 0.9361111111111112,
+   "std": 0.0019641855032959585
+  },
+  "refusal_recall": {
+   "mean": 0.9166666666666666,
+   "std": 0.02946278254943948
+  },
+  "answer_f1": {
+   "mean": 0.3517060610434797,
+   "std": 0.006492393258029487
+  },
+  "answerable_accuracy": {
+   "mean": 0.7862318840579711,
+   "std": 0.0311678451704443
+  },
+  "output_tokens": {
+   "mean": 64.30864197530865,
+   "std": 0.06776079753117371
+  }
+ },
+ "per_seed": {
+  "0": {
+   "grounded_accuracy": 0.7777777777777778,
+   "citation_validity": 0.8586956521739131,
+   "hallucinated_citation_rate": 0.08633093525179857,
+   "claim_coverage": 0.9562629399585922,
+   "refusal_precision": 0.9375,
+   "refusal_recall": 0.9375,
+   "answer_f1": 0.34674608539873836,
+   "answerable_accuracy": 0.75,
+   "output_tokens": 64.36111111111111,
+   "n_items": 108
+  },
+  "1": {
+   "grounded_accuracy": 0.8333333333333334,
+   "citation_validity": 0.8817204301075269,
+   "hallucinated_citation_rate": 0.06293706293706294,
+   "claim_coverage": 0.9543010752688172,
+   "refusal_precision": 0.9333333333333333,
+   "refusal_recall": 0.875,
+   "answer_f1": 0.3608775163079022,
+   "answerable_accuracy": 0.8260869565217391,
+   "output_tokens": 64.21296296296296,
+   "n_items": 108
+  },
+  "2": {
+   "grounded_accuracy": 0.8055555555555556,
+   "citation_validity": 0.8804347826086957,
+   "hallucinated_citation_rate": 0.07801418439716312,
+   "claim_coverage": 0.942857142857143,
+   "refusal_precision": 0.9375,
+   "refusal_recall": 0.9375,
+   "answer_f1": 0.3474945814237986,
+   "answerable_accuracy": 0.782608695652174,
+   "output_tokens": 64.35185185185185,
+   "n_items": 108
+  }
+ }
+}

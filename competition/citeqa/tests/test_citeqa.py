@@ -472,6 +472,13 @@ def test_every_dataset_card_fills_from_a_release(tmp_path):
         assert "White Circle Halo Competition" in text
 
 
+def test_every_hub_card_names_the_competition():
+    cards = list((ROOT / "cards" / "hub").glob("*.md"))
+    assert cards
+    for card in cards:
+        assert "White Circle Halo Competition" in card.read_text(), card.name
+
+
 def test_meta_questions_are_caught_and_subject_questions_kept():
     assert common.is_meta_question("Why is the information on this page reviewed by subject matter experts?")
     assert common.is_meta_question("When can an admin change a password according to the document?")

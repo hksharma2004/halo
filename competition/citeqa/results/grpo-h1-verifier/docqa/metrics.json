@@ -1,0 +1,89 @@
+{
+ "model": "hksharma2004/citeqa-qwen3-4b-grpo-h1-verifier",
+ "revision": null,
+ "adapter": null,
+ "backend": "vllm",
+ "data": "hksharma2004/citeqa-eval@test",
+ "n_items": 108,
+ "seeds": [
+  0,
+  1,
+  2
+ ],
+ "summary": {
+  "grounded_accuracy": {
+   "mean": 0.9197530864197531,
+   "std": 0.004364856673991053
+  },
+  "citation_validity": {
+   "mean": 0.9648002986188876,
+   "std": 0.00488489526057661
+  },
+  "hallucinated_citation_rate": {
+   "mean": 0.02081525180815252,
+   "std": 0.0007975004792846591
+  },
+  "claim_coverage": {
+   "mean": 0.9903415453527437,
+   "std": 0.008126709568982675
+  },
+  "refusal_precision": {
+   "mean": 1.0,
+   "std": 0.0
+  },
+  "refusal_recall": {
+   "mean": 0.8333333333333334,
+   "std": 0.02946278254943948
+  },
+  "answer_f1": {
+   "mean": 0.38779352367105707,
+   "std": 0.009047502984870785
+  },
+  "answerable_accuracy": {
+   "mean": 0.9347826086956522,
+   "std": 0.00887496283617093
+  },
+  "output_tokens": {
+   "mean": 64.32716049382715,
+   "std": 2.715077688136
+  }
+ },
+ "per_seed": {
+  "0": {
+   "grounded_accuracy": 0.9166666666666666,
+   "citation_validity": 0.968421052631579,
+   "hallucinated_citation_rate": 0.02,
+   "claim_coverage": 0.9947368421052631,
+   "refusal_precision": 1.0,
+   "refusal_recall": 0.8125,
+   "answer_f1": 0.38144658770701745,
+   "answerable_accuracy": 0.9347826086956522,
+   "output_tokens": 65.97222222222223,
+   "n_items": 108
+  },
+  "1": {
+   "grounded_accuracy": 0.9259259259259259,
+   "citation_validity": 0.9578947368421052,
+   "hallucinated_citation_rate": 0.02054794520547945,
+   "claim_coverage": 0.9789473684210527,
+   "refusal_precision": 1.0,
+   "refusal_recall": 0.8125,
+   "answer_f1": 0.3813454913390326,
+   "answerable_accuracy": 0.9456521739130435,
+   "output_tokens": 66.50925925925925,
+   "n_items": 108
+  },
+  "2": {
+   "grounded_accuracy": 0.9166666666666666,
+   "citation_validity": 0.9680851063829787,
+   "hallucinated_citation_rate": 0.021897810218978103,
+   "claim_coverage": 0.9973404255319149,
+   "refusal_precision": 1.0,
+   "refusal_recall": 0.875,
+   "answer_f1": 0.40058849196712115,
+   "answerable_accuracy": 0.9239130434782609,
+   "output_tokens": 60.5,
+   "n_items": 108
+  }
+ }
+}
