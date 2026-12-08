@@ -225,6 +225,32 @@ def publish(hf_user: str) -> None:
     publish_job.remote(hf_user)
 
 
+@app.function(image=train_image, secrets=[hf_secret], timeout=600)
+def upload_cards_job(hf_user: str) -> None:
+    """No GPU: write each cards/hub/<repo>.md as the README of <hf_user>/<repo>; a citeqa-qwen3-* name is a model."""
+    from huggingface_hub import HfApi  # noqa: PLC0415 - in both images
+
+    api = HfApi()
+    for card in sorted(Path("/citeqa/cards/hub").glob("*.md")):
+        kind = "model" if card.stem.startswith("citeqa-qwen3") else "dataset"
+        repo = f"{hf_user}/{card.stem}"
+        api.upload_file(
+            path_or_fileobj=str(card),
+            path_in_repo="README.md",
+            repo_id=repo,
+            repo_type=kind,
+            commit_message="Model card for the White Circle Halo Competition"
+            if kind == "model"
+            else "Dataset card for the White Circle Halo Competition",
+        )
+        print(f"{kind} {repo}: card uploaded", flush=True)
+
+
+@app.local_entrypoint()
+def upload_cards(hf_user: str) -> None:
+    upload_cards_job.remote(hf_user)
+
+
 # ---------------------------------------------------------------------------------------------------------
 # Evals
 # ---------------------------------------------------------------------------------------------------------
