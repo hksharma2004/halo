@@ -45,6 +45,11 @@ def read_jsonl_if_present(path: Path) -> list[dict]:
     return read_jsonl(path) if path.exists() else []
 
 
+def eval_row(item: dict) -> dict:
+    """An item as citeqa-eval stores it: nested fields as JSON strings, so every split shares one schema."""
+    return {**item, "sections": json.dumps(item["sections"]), "verifier": json.dumps(item["verifier"])}
+
+
 def card_fields(out: Path, user: str) -> dict:
     """The numbers the dataset cards quote, read from a built release."""
     report = json.loads((out / "report.json").read_text())
@@ -61,6 +66,7 @@ def card_fields(out: Path, user: str) -> dict:
         "writers": "; ".join(f"{name} ({n} rows)" for name, n in writers.most_common()),
         "eval_rows": report["eval_rows"].get("eval", 0),
         "test_rows": report["eval_rows"].get("test", 0),
+        "fresh_rows": report["eval_rows"].get("fresh", 0),
         "sft_repo": f"https://huggingface.co/datasets/{user}/citeqa-sft",
     }
 
@@ -86,6 +92,29 @@ def publish(out: Path, user: str) -> None:
         print(f"pushed {repo} (private)")
 
 
+def publish_eval_split(out: Path, user: str, split: str) -> None:
+    """Push one split of citeqa-eval from <out>/citeqa-eval-<split>.jsonl and refresh the card; other splits stay."""
+    from datasets import Dataset  # noqa: PLC0415 - only needed to publish
+    from huggingface_hub import DatasetCard  # noqa: PLC0415
+
+    repo = f"{user}/citeqa-eval"
+    Dataset.from_list(read_jsonl_if_present(out / f"citeqa-eval-{split}.jsonl")).push_to_hub(repo, split=split)
+    card = DatasetCard.load(repo)
+    card.text = (Path(__file__).parent / "cards" / "citeqa-eval.md").read_text().format(**card_fields(out, user))
+    card.push_to_hub(repo)
+    print(f"pushed split {split} of {repo}")
+
+
+def add_eval_split(items: Path, out: Path, split: str) -> None:
+    """Write <out>/citeqa-eval-<split>.jsonl from an item file and record its size in report.json."""
+    rows = [eval_row(it) for it in read_jsonl_if_present(items)]
+    (out / f"citeqa-eval-{split}.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+    report = json.loads((out / "report.json").read_text())
+    report["eval_rows"][split] = len(rows)
+    (out / "report.json").write_text(json.dumps(report, indent=1))
+    print(json.dumps({"split": split, "rows": len(rows)}))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument(
@@ -98,7 +127,15 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=1234)
     ap.add_argument("--out", default="data/citeqa/release")
     ap.add_argument("--publish", metavar="USER", help="push the built --out as private <USER>/citeqa-{sft,eval,docs}")
+    ap.add_argument("--eval-split", help="with --add-items, write this split; with --publish, push only this split")
+    ap.add_argument("--add-items", help="item file to add to the built release as the --eval-split split")
     args = ap.parse_args()
+    if args.add_items:
+        add_eval_split(Path(args.add_items), Path(args.out), args.eval_split)
+        return
+    if args.publish and args.eval_split:
+        publish_eval_split(Path(args.out), args.publish, args.eval_split)
+        return
     if args.publish:
         publish(Path(args.out), args.publish)
         return
@@ -158,20 +195,7 @@ def main() -> None:
         sft.append({**r, "question": r["prompt"][0]["content"], "verifier": "{}"})
     rng.shuffle(sft)
 
-    eval_rows = {
-        s: [
-            {
-                **it,
-                "sections": json.dumps(it["sections"]),
-                "verifier": json.dumps(it["verifier"]),
-                "gold_sections": it["gold_sections"],
-                "support_quotes": it["support_quotes"],
-            }
-            for it in rows
-        ]
-        for s, rows in held.items()
-        if rows
-    }
+    eval_rows = {s: [eval_row(it) for it in rows] for s, rows in held.items() if rows}
     split_of = {d: s for s, ids in splits.items() for d in ids}
     docs = [
         {

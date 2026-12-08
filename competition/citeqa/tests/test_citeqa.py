@@ -472,6 +472,22 @@ def test_every_dataset_card_fills_from_a_release(tmp_path):
         assert "White Circle Halo Competition" in text
 
 
+def test_an_added_eval_split_matches_the_published_schema_and_is_counted(tmp_path):
+    item = {
+        "question": "q",
+        "sections": [{"id": "S1", "title": "t", "text": "x"}],
+        "verifier": {"ok": True},
+        "answerable": True,
+        "gold_answer": "x",
+    }
+    (tmp_path / "items.jsonl").write_text(json.dumps(item) + "\n")
+    (tmp_path / "report.json").write_text(json.dumps({"eval_rows": {"test": 9}}))
+    build_datasets.add_eval_split(tmp_path / "items.jsonl", tmp_path, "fresh")
+    row = json.loads((tmp_path / "citeqa-eval-fresh.jsonl").read_text())
+    assert json.loads(row["sections"]) == item["sections"] and json.loads(row["verifier"]) == item["verifier"]
+    assert json.loads((tmp_path / "report.json").read_text())["eval_rows"] == {"test": 9, "fresh": 1}
+
+
 def test_every_hub_card_names_the_competition():
     cards = list((ROOT / "cards" / "hub").glob("*.md"))
     assert cards

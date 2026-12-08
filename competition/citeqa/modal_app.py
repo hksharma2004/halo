@@ -225,6 +225,28 @@ def publish(hf_user: str) -> None:
     publish_job.remote(hf_user)
 
 
+@app.function(image=train_image, volumes={"/mnt/halo": volume}, secrets=[hf_secret], timeout=1800)
+def publish_eval_split_job(hf_user: str, split: str) -> None:
+    """No GPU: push one split of citeqa-eval from the release on the Volume, leaving the other splits as they are."""
+    _run(
+        [
+            "python",
+            "/citeqa/build_datasets.py",
+            "--out",
+            "/mnt/halo/citeqa/release",
+            "--publish",
+            hf_user,
+            "--eval-split",
+            split,
+        ]
+    )
+
+
+@app.local_entrypoint()
+def publish_eval_split(hf_user: str, split: str) -> None:
+    publish_eval_split_job.remote(hf_user, split)
+
+
 @app.function(image=train_image, secrets=[hf_secret], timeout=600)
 def upload_cards_job(hf_user: str) -> None:
     """No GPU: write each cards/hub/<repo>.md as the README of <hf_user>/<repo>; a citeqa-qwen3-* name is a model."""
