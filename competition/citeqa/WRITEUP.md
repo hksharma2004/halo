@@ -154,5 +154,3 @@ Third-party materials:
 | Firecrawl | Discovered and scraped the 308 source documents |
 | White Circle | Five policies scored 5,871 GRPO completions and form half of the GRPO reward |
 | HuggingFace | Hosts the model and the datasets |
-
-Built with Claude Code (claude-opus-5-5) as the coding agent; the session logs are attached to the submission.

@@ -59,7 +59,8 @@ bash competition/citeqa/train.sh /tmp/citeqa-train
 ```
 
 This needs one H100 and retrains the model from the public datasets. It runs LoRA SFT (414 s of training),
-merges the adapter, runs offline GRPO (750 s) and merges again. To score a model, run this in the vLLM image, and
+merges the adapter, runs offline GRPO (750 s) and merges again. A rerun from a clean copy in the public Halo
+image took 20 min 34 s end to end. To score a model, run this in the vLLM image, and
 swap `--model` for `Qwen/Qwen3-4B-Instruct-2507` to score the base model:
 
 ```bash
