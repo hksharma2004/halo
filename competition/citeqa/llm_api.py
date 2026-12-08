@@ -1,4 +1,4 @@
-"""OpenAI-compatible chat calls to the data-labelling providers (Nebius Token Factory, OpenRouter), and .env loading.
+"""OpenAI-compatible chat calls to the data-labelling providers (Nebius Token Factory, OpenRouter, Baseten Model APIs), and .env loading.
 
 Standard library only. Each provider reads its key, base URL and model from the environment, so a
 participant or a judge can point the generator at any OpenAI-compatible endpoint.
@@ -34,6 +34,14 @@ PROVIDERS = {
         "OPENROUTER_MODEL",
         "qwen/qwen3-235b-a22b-2507",
         {},
+    ),
+    "baseten": (
+        "BASETEN_API_KEY",
+        "BASETEN_BASE_URL",
+        "https://inference.baseten.co/v1",
+        "BASETEN_MODEL",
+        "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+        {"reasoning_effort": "none"},
     ),
 }
 
