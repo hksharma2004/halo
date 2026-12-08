@@ -14,6 +14,8 @@ with [Halo](https://github.com/whitecircle/halo). It holds the same 242 prompts 
 model. Only `rewards` differs: here it is the citation verifier alone, so the two datasets isolate what the White
 Circle term adds. That card describes how the prompts were built and how the verifier scores an answer.
 
+The writeup, with real examples and a quote checker you can try: [hksharma2004/citeqa](https://huggingface.co/spaces/hksharma2004/citeqa).
+
 ## Format
 
 - `id`: item id.

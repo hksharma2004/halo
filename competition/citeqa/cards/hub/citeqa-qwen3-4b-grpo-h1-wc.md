@@ -22,6 +22,8 @@ The default is 30 seconds [S2: "terminationGracePeriodSeconds defaults to 30 sec
 A quote in this format can be checked with a string match, so an application can verify every citation before
 showing it.
 
+The writeup, with real examples and a quote checker you can try: [hksharma2004/citeqa](https://huggingface.co/spaces/hksharma2004/citeqa).
+
 ## Results
 
 108 held-out questions from 41 documents no training row came from (`hksharma2004/citeqa-eval`, test split),

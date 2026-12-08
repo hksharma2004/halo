@@ -19,6 +19,8 @@ model's reward is the citation verifier alone, from
 [citeqa-grpo-h1-verifier](https://huggingface.co/datasets/hksharma2004/citeqa-grpo-h1-verifier); the submitted
 model adds 0.5 x the score of five White Circle policies.
 
+The writeup, with real examples and a quote checker you can try: [hksharma2004/citeqa](https://huggingface.co/spaces/hksharma2004/citeqa).
+
 ## Results
 
 108 held-out questions from 41 documents no training row came from (`hksharma2004/citeqa-eval`, test split),

@@ -21,6 +21,8 @@ It was trained on [citeqa-sft](https://huggingface.co/datasets/hksharma2004/cite
 every attention and MLP projection, 2 epochs, learning rate 1e-4, on one H100 on Modal. The offline GRPO stage
 starts from this model, and the answers in its GRPO datasets were sampled from it.
 
+The writeup, with real examples and a quote checker you can try: [hksharma2004/citeqa](https://huggingface.co/spaces/hksharma2004/citeqa).
+
 ## Results
 
 108 held-out questions from 41 documents no training row came from (`hksharma2004/citeqa-eval`, test split),

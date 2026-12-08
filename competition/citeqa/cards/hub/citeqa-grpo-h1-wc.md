@@ -16,6 +16,8 @@ White Circle Halo Competition and used to train
 
 242 prompts, each with up to 8 answers sampled from the SFT model and a reward for every answer.
 
+The writeup, with real examples and a quote checker you can try: [hksharma2004/citeqa](https://huggingface.co/spaces/hksharma2004/citeqa).
+
 ## Format
 
 - `id`: item id.

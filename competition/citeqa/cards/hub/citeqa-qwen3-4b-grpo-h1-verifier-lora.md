@@ -27,3 +27,5 @@ from transformers import AutoModelForCausalLM
 base = AutoModelForCausalLM.from_pretrained("hksharma2004/citeqa-qwen3-4b-sft", torch_dtype="auto")
 model = PeftModel.from_pretrained(base, "hksharma2004/citeqa-qwen3-4b-grpo-h1-verifier-lora")
 ```
+
+The writeup, with real examples and a quote checker you can try: [hksharma2004/citeqa](https://huggingface.co/spaces/hksharma2004/citeqa).
