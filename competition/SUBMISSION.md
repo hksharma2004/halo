@@ -15,21 +15,25 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## What changed and why
 
-Qwen3-4B-Instruct-2507 is post-trained with Halo to answer only from the document sections it is given. Every
-claim ends with a verbatim quote (`[S3: "exact span"]`), and when no section holds the answer the model replies
-exactly `Not found in the provided documents.` A string match checks every quote, so the data filter and the
-reward are both a plain verifier. Training is LoRA SFT on questions written from permissively licensed
-documentation, then offline GRPO on 242 hard prompts: items with more distractor sections and harder question
-styles, kept only where the SFT model scored a mean reward of 0.85 or less. The GRPO reward is the verifier plus
-0.5 x the score of five White Circle policies: unsupported claim, citation that does not support its claim,
-whole-passage quoting, wrong refusal and padding. All code is in `competition/citeqa/`; Halo itself is
-unchanged.
+Small models handed a few document sections often answer correctly and then cite a sentence that isn't in the
+section, or answer a question the sections never covered. I post-trained Qwen3-4B-Instruct-2507 with Halo to
+stop doing both. Each claim now ends with a quote copied word for word from its section (`[S3: "exact span"]`),
+and when no section has the answer the model says exactly `Not found in the provided documents.`
+
+Because the quotes are verbatim, a plain string match can check every one of them. That same check filters the
+training data, scores the reward and grades the eval. Training starts with LoRA SFT on questions written from
+permissively licensed documentation. Then offline GRPO runs on 242 hard prompts that the SFT model still got
+wrong, with a mean reward of 0.85 or less. The GRPO reward adds the citation check to half the score of five
+White Circle policies, which catch what a string match can't see: a claim with no support, a citation that
+doesn't back its claim, pasting whole passages, a wrong refusal, and padding. All the code is in
+`competition/citeqa/`, and Halo itself is unchanged.
 
 ## Result
 
-Grounded accuracy on the 108 test items of `hksharma2004/citeqa-eval` (41 documents no training row comes
-from): **0.6049 for the base model, 0.9228 after SFT and GRPO**. Means over eval seeds 0, 1 and 2; vLLM on one
-H100, temperature 0.7, top_p 0.8, top_k 20, at most 512 new tokens; training seed 42.
+Grounded accuracy goes from **0.6049 for the base model to 0.9228 after SFT and GRPO**. The test set is the 108
+questions in the test split of `hksharma2004/citeqa-eval`, from 41 documents that no training row comes from.
+Each number is the mean of eval seeds 0, 1 and 2, with vLLM on one H100, temperature 0.7, top_p 0.8, top_k 20
+and up to 512 new tokens. The training seed is 42.
 
 | Measure | Base | Final |
 |---|---|---|
@@ -44,9 +48,9 @@ H100, temperature 0.7, top_p 0.8, top_k 20, at most 512 new tokens; training see
 | GSM8K (%) | 93.44 | 92.67 |
 | BFCL (%) | 92.83 | 92.67 |
 
-On the same GRPO prompts, the verifier reward alone gives grounded accuracy 0.9198 and a hallucinated citation
-rate of 2.08%; adding the White Circle term gives 0.9228 and 1.39%. Every model's `metrics.json` is in
-`competition/citeqa/results/`.
+I trained both rewards on the same GRPO prompts. The citation check alone gives grounded accuracy 0.9198 and
+2.08% hallucinated citations, and adding White Circle gives 0.9228 and 1.39%. The `metrics.json` of every model I
+evaluated is in `competition/citeqa/results/`.
 
 ## How to reproduce
 
@@ -54,17 +58,17 @@ rate of 2.08%; adding the White Circle term gives 0.9228 and 1.39%. Every model'
 bash competition/citeqa/train.sh /tmp/citeqa-train
 ```
 
-One H100. It retrains from the public datasets: LoRA SFT (414 s of training), a merge, offline GRPO (750 s),
-and a second merge. To score a model, in the vLLM image (swap `--model` for `Qwen/Qwen3-4B-Instruct-2507` to
-score the base model):
+This needs one H100 and retrains the model from the public datasets. It runs LoRA SFT (414 s of training),
+merges the adapter, runs offline GRPO (750 s) and merges again. To score a model, run this in the vLLM image, and
+swap `--model` for `Qwen/Qwen3-4B-Instruct-2507` to score the base model:
 
 ```bash
 python competition/citeqa/evaluate.py --model hksharma2004/citeqa-qwen3-4b-grpo-h1-wc --backend vllm \
     --data hksharma2004/citeqa-eval@test --seeds 0 1 2 --out /tmp/citeqa-eval
 ```
 
-Fresh items for the same eval come from the generator that wrote it, on any document. It needs a
-`NEBIUS_API_KEY` or `OPENROUTER_API_KEY`, and `evaluate.py --data fresh.jsonl` scores the result:
+The generator that wrote the eval can write fresh items from any new document. It needs a `NEBIUS_API_KEY` or
+an `OPENROUTER_API_KEY`, and `evaluate.py --data fresh.jsonl` scores what it writes:
 
 ```bash
 python competition/citeqa/make_items.py --file new_doc.md --per-doc 10 --providers nebius:1 --out fresh.jsonl
@@ -72,18 +76,19 @@ python competition/citeqa/make_items.py --file new_doc.md --per-doc 10 --provide
 
 ## What it builds on
 
-[DocuSense](https://github.com/hksharma2004/docu-sense) (MIT), the team lead's own earlier project: an MCP
-server that gives an agent the few sections that answer a question, each cited to the exact passage. citeqa
-trains a model to read exactly that kind of input. No code is copied.
+citeqa builds on [DocuSense](https://github.com/hksharma2004/docu-sense) (MIT), the team lead's own earlier
+project. It is an MCP server that hands an agent the few sections that answer a question, each cited to the
+exact passage, and citeqa trains a model to read that kind of input. No code is copied.
 
 ## Limits
 
-English only, and only on the kinds of documents it was trained on: software documentation (Kubernetes,
-PostgreSQL, Django, Python) and US government health, workplace safety and consumer pages (CDC, OSHA, FTC). Refusal recall is 0.8333 against 0.8958 after SFT alone: GRPO on hard answerable prompts made
-the model slightly more willing to answer. The context is at most seven sections, so retrieval over a large corpus is out of
-scope. The questions are written by models and filtered mechanically. The verifier checks that a quote exists
-and holds the gold answer; whether the claim around it says what the quote says is left to the White Circle
-policies.
+The model works in English only, and only on the kinds of pages it trained on: software documentation
+(Kubernetes, PostgreSQL, Django, Python) and US government health, workplace safety and consumer pages (CDC,
+OSHA, FTC). Refusal recall is 0.8333, down from 0.8958 after SFT, because GRPO on hard answerable prompts made
+the model a little more willing to answer. It reads at most seven sections and does no retrieval of its own, so
+a large corpus needs a retriever in front of it. Models wrote the questions and the filters are mechanical. The
+citation check confirms that a quote exists and holds the gold answer, but not that the sentence around it says
+the same thing; only the White Circle policies trained that.
 
 ## Acknowledgment
 
