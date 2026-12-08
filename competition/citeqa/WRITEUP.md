@@ -171,4 +171,4 @@ Third-party materials:
 | Firecrawl | Discovered and scraped the 308 source documents |
 | White Circle | Five policies scored 5,871 GRPO completions and form half of the GRPO reward |
 | Baseten | Model APIs: DeepSeek-V4.1-Flash-1017 wrote the 75 fresh eval items after training, about $0.09 of the free credit |
-| HuggingFace | Hosts the model and the datasets |
+| HuggingFace | Hosts the model, the datasets and this writeup |
