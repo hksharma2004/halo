@@ -21,3 +21,5 @@ every checker model agreed the rest do not answer.
 Scoring (`competition/citeqa/evaluate.py`, deterministic, no judge model): an answer is grounded when every quote
 is an exact substring of the section it names, the citations cover its claims and the quoted spans hold the gold
 answer; an unanswerable item is grounded only by the exact refusal. Grounded accuracy is the headline.
+
+The writeup, with real examples and a quote checker you can try: [hksharma2004/citeqa](https://huggingface.co/spaces/hksharma2004/citeqa).

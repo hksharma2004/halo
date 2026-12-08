@@ -8,6 +8,8 @@ Made for the White Circle Halo Competition and used to fine-tune Qwen/Qwen3-4B-I
 {sft_rows} rows: {doc_qa_rows} document-QA rows and {replay_rows} replay rows ({replay_pct}%) that keep the base
 model's general skills (chat, instruction following, math, tool calls).
 
+The writeup, with real examples and a quote checker you can try: [hksharma2004/citeqa](https://huggingface.co/spaces/hksharma2004/citeqa).
+
 ## Format
 
 `prompt` is the full conversation in chat format, assistant answer included; `tools` is a JSON string (empty
