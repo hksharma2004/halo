@@ -331,6 +331,22 @@ def train_sft(hf_user: str, smoke: bool = False) -> None:
     sft_job.remote(hf_user, smoke)
 
 
+@app.function(image=train_image, gpu=GPU, volumes={"/mnt/halo": volume}, secrets=[hf_secret], timeout=2 * 3600)
+def retrain_job() -> None:
+    """Run train.sh as a judge would: this folder dropped into the public Halo image, nothing else prepared."""
+    _prepare()
+    shutil.copytree("/citeqa", "/workspace/competition/citeqa", dirs_exist_ok=True)
+    out = "/mnt/halo/retrain"
+    shutil.rmtree(out, ignore_errors=True)
+    _run(["bash", "-c", f"time bash competition/citeqa/train.sh {out}"], cwd="/workspace")
+    volume.commit()
+
+
+@app.local_entrypoint()
+def retrain() -> None:
+    retrain_job.remote()
+
+
 # GRPO arms, by the weight of the White Circle term in the reward: arm C trains on the verifier alone.
 ARMS = {"verifier": 0.0, "wc": 0.5}
 
